@@ -73,6 +73,13 @@ function columnNumber(cellReference) {
   return number;
 }
 
+function workbookCellText(cell, sharedStrings) {
+  const rawValue = cell.getElementsByTagName("v").item(0)?.textContent || "";
+  if (cell.getAttribute("t") === "s") return sharedStrings[Number(rawValue)] || "";
+  if (cell.getAttribute("t") === "inlineStr") return xmlTextNodes(cell, "t").join("");
+  return rawValue;
+}
+
 function parseXml(zip, filePath) {
   const file = zip.file(filePath);
   if (!file || file.dir) throw new Error("Workbook is missing " + filePath + ".");
@@ -130,34 +137,42 @@ export async function readCandidateWorkbook(buffer) {
   const rows = worksheet.getElementsByTagName("row");
   if (!rows.length) throw new Error("Excel workbook has no worksheet.");
 
-  const headers = new Map();
-  const firstRowCells = rows.item(0).getElementsByTagName("c");
-  for (let index = 0; index < firstRowCells.length; index += 1) {
-    const cell = firstRowCells.item(index);
-    const cellValue = cell.getElementsByTagName("v").item(0)?.textContent || "";
-    const value = cell.getAttribute("t") === "s" ? sharedStrings[Number(cellValue)] || "" :
-      cell.getAttribute("t") === "inlineStr" ? xmlTextNodes(cell, "t").join("") : cellValue;
-    headers.set(normalizeHeader(value), columnNumber(cell.getAttribute("r")));
+  let headers = null;
+  let headerRowIndex = -1;
+  let candidateColumn = 0;
+  let clientColumn = 0;
+  let jobRoleColumn = 0;
+  const headerScanRows = Math.min(rows.length, 30);
+  for (let rowIndex = 0; rowIndex < headerScanRows; rowIndex += 1) {
+    const rowCells = rows.item(rowIndex).getElementsByTagName("c");
+    const possibleHeaders = new Map();
+    for (let index = 0; index < rowCells.length; index += 1) {
+      const cell = rowCells.item(index);
+      possibleHeaders.set(normalizeHeader(workbookCellText(cell, sharedStrings)), columnNumber(cell.getAttribute("r")));
+    }
+    const possibleCandidateColumn = possibleHeaders.get("candidate_name") || possibleHeaders.get("candidate") || possibleHeaders.get("name");
+    const possibleClientColumn = possibleHeaders.get("client_name") || possibleHeaders.get("client");
+    if (!possibleCandidateColumn || !possibleClientColumn) continue;
+    headers = possibleHeaders;
+    headerRowIndex = rowIndex;
+    candidateColumn = possibleCandidateColumn;
+    clientColumn = possibleClientColumn;
+    jobRoleColumn = headers.get("job_role") || headers.get("role") || headers.get("job_title") || headers.get("designation") || 0;
+    break;
   }
-  const candidateColumn = headers.get("candidate_name") || headers.get("candidate") || headers.get("name");
-  const clientColumn = headers.get("client_name") || headers.get("client");
-  const jobRoleColumn = headers.get("job_role") || headers.get("role") || headers.get("job_title") || headers.get("designation");
-  if (!candidateColumn || !clientColumn) {
-    throw new Error("The first worksheet needs a Name, Candidate_Name, or Candidate column and either Client_Name or Client.");
+  if (!headers) {
+    throw new Error("The first worksheet needs a Name, Candidate_Name, or Candidate column and either Client_Name or Client in its first 30 rows.");
   }
 
   const candidates = [];
-  for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
+  for (let rowIndex = headerRowIndex + 1; rowIndex < rows.length; rowIndex += 1) {
     const row = rows.item(rowIndex);
     const cells = row.getElementsByTagName("c");
     const values = new Map();
     for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
       const cell = cells.item(cellIndex);
       const column = columnNumber(cell.getAttribute("r"));
-      const rawValue = cell.getElementsByTagName("v").item(0)?.textContent || "";
-      const value = cell.getAttribute("t") === "s" ? sharedStrings[Number(rawValue)] || "" :
-        cell.getAttribute("t") === "inlineStr" ? xmlTextNodes(cell, "t").join("") : rawValue;
-      values.set(column, String(value).trim());
+      values.set(column, String(workbookCellText(cell, sharedStrings)).trim());
     }
     const candidateName = values.get(candidateColumn) || "";
     const clientName = values.get(clientColumn) || "";
