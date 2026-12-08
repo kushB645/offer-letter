@@ -139,11 +139,11 @@ export async function readCandidateWorkbook(buffer) {
       cell.getAttribute("t") === "inlineStr" ? xmlTextNodes(cell, "t").join("") : cellValue;
     headers.set(normalizeHeader(value), columnNumber(cell.getAttribute("r")));
   }
-  const candidateColumn = headers.get("candidate_name") || headers.get("candidate");
+  const candidateColumn = headers.get("candidate_name") || headers.get("candidate") || headers.get("name");
   const clientColumn = headers.get("client_name") || headers.get("client");
   const jobRoleColumn = headers.get("job_role") || headers.get("role") || headers.get("job_title") || headers.get("designation");
   if (!candidateColumn || !clientColumn) {
-    throw new Error("The first worksheet needs a Candidate_Name column and either Client_Name or Client.");
+    throw new Error("The first worksheet needs a Name, Candidate_Name, or Candidate column and either Client_Name or Client.");
   }
 
   const candidates = [];
@@ -164,7 +164,7 @@ export async function readCandidateWorkbook(buffer) {
     const jobRole = jobRoleColumn ? values.get(jobRoleColumn) || "" : "";
     if (!candidateName && !clientName) continue;
     if (!candidateName || !clientName) {
-      throw new Error("Row " + row.getAttribute("r") + ": both Candidate_Name and Client_Name are required.");
+      throw new Error("Row " + row.getAttribute("r") + ": a candidate name (Name/Candidate_Name/Candidate) and client name are required.");
     }
     candidates.push({ candidateName, clientName, jobRole, rowNumber: row.getAttribute("r") });
   }
