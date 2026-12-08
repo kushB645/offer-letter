@@ -60,7 +60,7 @@ To deploy it:
 4. Review the app service and Singapore region, then apply the Blueprint. Render builds and starts the web app.
 5. Open the `offer-letter-studio` web service URL and try a one-candidate Excel file first. New commits to the connected branch deploy automatically.
 
-The Blueprint uses Render's **Free** web service. It has a 512 MB RAM limit and can sleep when idle. PDF conversion is queued and runs one document at a time to reduce peak RAM; generation will take longer. Your Aiven MySQL charges are separate. See [Render's free service limits](https://render.com/docs/free).
+The Blueprint uses Render's **Free** web service. It has a 512 MB RAM limit and can sleep when idle. PDF conversion uses one LibreOffice process at a time, converting up to five documents per process to reduce repeated startup overhead while keeping memory use bounded. Your Aiven MySQL charges are separate. See [Render's free service limits](https://render.com/docs/free).
 
 Generated ZIPs are temporary and downloaded in the request. Company and role mutations are rate-limited and require `ADMIN_API_KEY`. Letter generation remains publicly reachable because the app has no login screen; anyone with its URL can submit generation requests, subject to per-IP rate limits and a 30-candidate cap. Keep `.env`, the admin key, and the Aiven password out of GitHub.
 

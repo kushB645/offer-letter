@@ -239,18 +239,9 @@ async function convertPdfBatch(docxPaths, outputDir) {
 }
 
 async function convertToPdfs(docxPaths, outputDir) {
-  const batchSize = Math.min(1, Math.max(1, Number.parseInt(process.env.PDF_BATCH_SIZE || "1", 10) || 1));
-  const workers = Math.min(1, Math.max(1, Number.parseInt(process.env.PDF_WORKERS || "1", 10) || 1));
-  const batches = [];
-  for (let start = 0; start < docxPaths.length; start += batchSize) {
-    batches.push(docxPaths.slice(start, start + batchSize));
-  }
-  for (let start = 0; start < batches.length; start += workers) {
-    const results = await Promise.allSettled(
-      batches.slice(start, start + workers).map((batch) => convertPdfBatch(batch, outputDir))
-    );
-    const failure = results.find((result) => result.status === "rejected");
-    if (failure) throw failure.reason;
+  const pdfsPerLibreOfficeRun = 5;
+  for (let start = 0; start < docxPaths.length; start += pdfsPerLibreOfficeRun) {
+    await convertPdfBatch(docxPaths.slice(start, start + pdfsPerLibreOfficeRun), outputDir);
   }
 }
 
