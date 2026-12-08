@@ -141,6 +141,7 @@ export async function readCandidateWorkbook(buffer) {
   }
   const candidateColumn = headers.get("candidate_name") || headers.get("candidate");
   const clientColumn = headers.get("client_name") || headers.get("client");
+  const jobRoleColumn = headers.get("job_role") || headers.get("role") || headers.get("job_title") || headers.get("designation");
   if (!candidateColumn || !clientColumn) {
     throw new Error("The first worksheet needs a Candidate_Name column and either Client_Name or Client.");
   }
@@ -160,11 +161,12 @@ export async function readCandidateWorkbook(buffer) {
     }
     const candidateName = values.get(candidateColumn) || "";
     const clientName = values.get(clientColumn) || "";
+    const jobRole = jobRoleColumn ? values.get(jobRoleColumn) || "" : "";
     if (!candidateName && !clientName) continue;
     if (!candidateName || !clientName) {
       throw new Error("Row " + row.getAttribute("r") + ": both Candidate_Name and Client_Name are required.");
     }
-    candidates.push({ candidateName, clientName });
+    candidates.push({ candidateName, clientName, jobRole, rowNumber: row.getAttribute("r") });
   }
   if (!candidates.length) throw new Error("No candidate rows were found below the header.");
   if (new Set(candidates.map((candidate) => candidate.clientName)).size > 1) {
@@ -267,7 +269,7 @@ export async function generateOfferZip({ projectRoot, profile, templateBuffer: s
         candidate_first_name: candidate.candidateName.trim().split(/\s+/)[0] || "",
         client_name: candidate.clientName,
         company_name: profile.name,
-        job_role: values.jobRole,
+        job_role: candidate.jobRole || values.jobRole,
         current_date: new Intl.DateTimeFormat("en-IN", {
           day: "2-digit",
           month: "long",

@@ -205,7 +205,6 @@ app.post("/api/generate", rateLimit({ windowMs: 10 * 60 * 1000, maxRequests: 8 }
     const profile = await getCompany(req.body.companySlug);
     if (!profile) return res.status(400).json({ error: "Choose a company." });
     const jobRole = String(req.body.jobRole || "").trim();
-    if (!jobRole) return res.status(400).json({ error: "Choose or add a job role." });
 
     let candidates;
     if (req.body.mode === "excel") {
@@ -221,7 +220,18 @@ app.post("/api/generate", rateLimit({ windowMs: 10 * 60 * 1000, maxRequests: 8 }
       if (!candidateName || !clientName) {
         return res.status(400).json({ error: "Enter both candidate and client names." });
       }
+      if (!jobRole) return res.status(400).json({ error: "Choose or add a job role." });
       candidates = [{ candidateName, clientName }];
+    }
+
+    if (req.body.mode === "excel") {
+      const rowWithoutRole = candidates.find((candidate) => !candidate.jobRole && !jobRole);
+      if (rowWithoutRole) {
+        return res.status(400).json({
+          error: `Excel row ${rowWithoutRole.rowNumber || "?"} needs a Job_Role value, or choose a default job role in the form.`
+        });
+      }
+      candidates = candidates.map((candidate) => ({ ...candidate, jobRole: candidate.jobRole || jobRole }));
     }
 
     const values = {

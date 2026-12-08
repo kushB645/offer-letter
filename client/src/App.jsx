@@ -256,7 +256,7 @@ export default function App() {
     setError("");
     setNotice("");
     if (!company) return setError("Choose a company first.");
-    if (!jobRole.trim()) return setError("Choose or add a job role.");
+    if (mode === "single" && !jobRole.trim()) return setError("Choose or add a job role.");
     if (mode === "single" && (!candidateName.trim() || !clientName.trim())) {
       return setError("Enter both candidate and client names.");
     }
@@ -451,7 +451,7 @@ export default function App() {
                       id="job-role"
                       value={jobRole}
                       onChange={(event) => setJobRole(event.target.value)}
-                      required
+                      required={mode === "single"}
                       disabled={!company}
                     >
                       <option value="">{company ? "Choose a job role" : "Choose a company first"}</option>
@@ -465,7 +465,7 @@ export default function App() {
                       )}
                     </select>
                     {company && (
-                      <small className="field-note">Use a common role or add a new role for this company.</small>
+                      <small className="field-note">Use a common role or add one. In Excel batches, a <code>Job_Role</code> column overrides this role per row; without it, this selected role is used for everyone.</small>
                     )}
                     {showRoleForm && (
                       <div className="add-role-row">
@@ -701,7 +701,7 @@ export default function App() {
                         onDrop={dropExcelFile}
                       >
                         <span className="upload-symbol">↑</span>
-                        <span><strong>{excelFile ? excelFile.name : "Drop your Excel file here or choose one"}</strong><small>.xlsx with Candidate_Name and Client_Name columns · no candidate-count cap · up to 2 MB</small></span>
+                        <span><strong>{excelFile ? excelFile.name : "Drop your Excel file here or choose one"}</strong><small>.xlsx with Candidate_Name and Client_Name; optional Job_Role column · no candidate-count cap · up to 2 MB</small></span>
                         <input id="candidate-excel" type="file" accept=".xlsx" onChange={(event) => chooseExcelFile(event.target.files?.[0] || null, event.target)} required />
                       </label>
                       <p className="upload-hint">Each row creates one offer letter. Keep one client name in the batch.</p>
