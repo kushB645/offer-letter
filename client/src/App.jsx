@@ -631,7 +631,7 @@ export default function App() {
                     <div className="candidate-fields">
                       <label className="upload-zone" htmlFor="candidate-excel">
                         <span className="upload-symbol">↑</span>
-                        <span><strong>{excelFile ? excelFile.name : "Choose an Excel file"}</strong><small>.xlsx with Candidate_Name and Client_Name columns · up to 30 candidates / 2 MB</small></span>
+                        <span><strong>{excelFile ? excelFile.name : "Choose an Excel file"}</strong><small>.xlsx with Candidate_Name and Client_Name columns · no candidate-count cap · up to 2 MB</small></span>
                         <input id="candidate-excel" type="file" accept=".xlsx" onChange={(event) => setExcelFile(event.target.files?.[0] || null)} required />
                       </label>
                       <p className="upload-hint">Each row creates one offer letter. Keep one client name in the batch.</p>

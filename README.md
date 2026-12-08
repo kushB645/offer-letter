@@ -71,7 +71,7 @@ The first worksheet needs these headers (spaces and underscores are both accepte
 - Candidate_Name or Candidate
 - Client_Name or Client
 
-Each row creates one candidate letter. Keep one client name per upload because the ZIP filename includes one client. The upload limit is 30 candidates and 2 MB; split larger batches into separate files. Workbooks with more than 5 MB of uncompressed archive data or more than 100 entries are rejected.
+Each row creates one candidate letter. Keep one client name per upload because the ZIP filename includes one client. There is no candidate-count cap: rows are processed in groups of 30. To protect the free service, uploads are limited to 2 MB and workbooks to 5 MB of uncompressed archive data and 100 entries; split a workbook if it exceeds those file limits.
 
 ## Company profiles and templates
 
