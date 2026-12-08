@@ -59,7 +59,7 @@ To deploy it:
 4. Review the app service and Singapore region, then apply the Blueprint. Render builds and starts the web app.
 5. Open the `offer-letter-studio` web service URL and try a one-candidate Excel file first. New commits to the connected branch deploy automatically.
 
-The Blueprint uses Render's **Free** web service and can sleep when idle. On Render, PDF conversion uses one LibreOffice process at a time and up to 30 documents per process to keep memory use lower. Local runs use up to 50 documents per process by default. Your Aiven MySQL charges are separate. See [Render's free service limits](https://render.com/docs/free).
+The Blueprint uses Render's **Free** web service and can sleep when idle. On Render, PDF conversion uses one LibreOffice process at a time and up to 30 documents per process to keep memory use lower. Local runs use up to 100 documents per process by default. Your Aiven MySQL charges are separate. See [Render's free service limits](https://render.com/docs/free).
 
 Generated ZIPs are temporary and downloaded in the request. Company and role changes and letter generation are all publicly reachable and rate-limited per IP. Anyone with the URL can add company profiles or roles, or generate letters. Keep `.env` and the Aiven password out of GitHub.
 

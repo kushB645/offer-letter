@@ -239,7 +239,7 @@ async function convertPdfBatch(docxPaths, outputDir) {
 }
 
 async function convertToPdfs(docxPaths, outputDir) {
-  const pdfsPerLibreOfficeRun = process.env.RENDER ? 30 : 50;
+  const pdfsPerLibreOfficeRun = process.env.RENDER ? 30 : 100;
   for (let start = 0; start < docxPaths.length; start += pdfsPerLibreOfficeRun) {
     await convertPdfBatch(docxPaths.slice(start, start + pdfsPerLibreOfficeRun), outputDir);
   }
