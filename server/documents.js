@@ -3,20 +3,42 @@ import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import Docxtemplater from "docxtemplater";
 import PizZip from "pizzip";
 
-const tokenFields = {
-  "[CANDIDATE_NAME]": "candidate_name",
-  "[ROLE]": "job_role",
-  "[Current_date]": "current_date",
-  "[Date_of_joining]": "joining_date",
-  "[Package]": "package_range",
-  "[Stipend]": "probation_salary_range",
-  "[Work_location]": "work_location",
-  "[Employment_type]": "employment_type"
-};
+const tokenFields = new Map([
+  ["candidate name", "candidate_name"],
+  ["candidate full name", "candidate_name"],
+  ["candidate first name", "candidate_first_name"],
+  ["role", "job_role"],
+  ["designation", "job_role"],
+  ["designation / job title", "job_role"],
+  ["current date", "current_date"],
+  ["date of joining", "joining_date"],
+  ["dd / mm / yyyy", "joining_date"],
+  ["package", "package_range"],
+  ["_______", "package_range"],
+  ["in words", "package_in_words"],
+  ["stipend", "probation_salary_range"],
+  ["work location", "work_location"],
+  ["bangalore / client site / hybrid", "work_location"],
+  ["employment type", "employment_type"],
+  ["department", "department"],
+  ["manager name & designation", "reporting_to"],
+  ["30 / 60", "notice_period"]
+]);
 
 const durationPattern = /\b(?:\d+\s*\(\s*three\s*\)\s*months|three\s*\(\s*\d+\s*\)\s*months|three\s+months|\d+\s+months|three\s+month)\b/gi;
 const amountPattern = /(₹\s*)?\d[\d,]*(?:\/-)?(?=\s*(?:per month|\/month))/gi;
-const tokenPattern = /\[(CANDIDATE_NAME|ROLE|Current_date|Date_of_joining|Package|Stipend|Work_location|Employment_type)\]/g;
+const tokenPattern = /\[([^\[\]]+)\]/g;
+
+function fieldForToken(value) {
+  const trimmed = String(value || "").trim();
+  if (/^_+$/.test(trimmed)) return "package_range";
+  const normalized = trimmed
+    .toLowerCase()
+    .replace(/[_\s-]+/g, " ")
+    .replace(/\s*\/\s*/g, " / ")
+    .replace(/\s*&\s*/g, " & ");
+  return tokenFields.get(normalized);
+}
 
 function textNodes(paragraph) {
   const all = paragraph.getElementsByTagName("w:t");
@@ -70,7 +92,23 @@ function normalizeXml(xml, coverage) {
   for (let index = 0; index < paragraphs.length; index += 1) {
     const paragraph = paragraphs.item(index);
     const initialText = textNodes(paragraph).map((node) => node.textContent || "").join("");
-    if (/probation/i.test(initialText)) {
+    if (/^\s*date\s*:\s*$/i.test(initialText)) {
+      const nodes = textNodes(paragraph);
+      if (nodes.length) {
+        const lastNode = nodes[nodes.length - 1];
+        lastNode.textContent = (lastNode.textContent || "") + " {current_date}";
+        coverage.add("current_date");
+      }
+    }
+    replaceMatches(
+      textNodes(paragraph),
+      /\[amend for alternate-Saturday or shift schedules\]/gi,
+      () => ""
+    );
+    if (/probation/i.test(initialText) || (/month/i.test(initialText) && /\[\s*\d+\s*\]/.test(initialText))) {
+      if (replaceMatches(textNodes(paragraph), /\[\s*\d+\s*\]/g, () => "{probation_months}").length) {
+        coverage.add("probation_months");
+      }
       if (replaceMatches(textNodes(paragraph), durationPattern, () => "{probation_months} months").length) {
         coverage.add("probation_months");
       }
@@ -85,7 +123,8 @@ function normalizeXml(xml, coverage) {
       if (salaries.length) coverage.add("probation_salary_range");
     }
     replaceMatches(textNodes(paragraph), tokenPattern, (match) => {
-      const field = tokenFields["[" + match[1] + "]"];
+      const field = fieldForToken(match[1]);
+      if (!field) return match[0];
       coverage.add(field);
       return "{" + field + "}";
     });

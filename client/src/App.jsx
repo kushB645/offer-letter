@@ -7,7 +7,11 @@ const fieldNames = {
   probation_months: "Probation period",
   probation_salary_range: "Probation salary / stipend",
   work_location: "Work location",
-  employment_type: "Employment type"
+  employment_type: "Employment type",
+  package_in_words: "Salary amount in words",
+  department: "Department",
+  reporting_to: "Reporting manager",
+  notice_period: "Notice period"
 };
 
 const packageRanges = [{ value: "4-7", label: "₹4–7 LPA" }];
@@ -79,6 +83,7 @@ export default function App() {
   const [excelDragActive, setExcelDragActive] = useState(false);
   const [packageRange, setPackageRange] = useState("");
   const [packageCustom, setPackageCustom] = useState("");
+  const [packageInWords, setPackageInWords] = useState("");
   const [probationMonths, setProbationMonths] = useState("");
   const [probationSalary, setProbationSalary] = useState("");
   const [probationSalaryCustom, setProbationSalaryCustom] = useState("");
@@ -86,6 +91,9 @@ export default function App() {
   const [employmentType, setEmploymentType] = useState("");
   const [employmentTypeCustom, setEmploymentTypeCustom] = useState("");
   const [joiningDate, setJoiningDate] = useState("");
+  const [department, setDepartment] = useState("");
+  const [reportingTo, setReportingTo] = useState("");
+  const [noticePeriod, setNoticePeriod] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -143,6 +151,7 @@ export default function App() {
     setNewRole("");
     setPackageRange("");
     setPackageCustom("");
+    setPackageInWords("");
     setProbationMonths("");
     setProbationSalary("");
     setProbationSalaryCustom("");
@@ -150,6 +159,9 @@ export default function App() {
     setEmploymentType("");
     setEmploymentTypeCustom("");
     setJoiningDate("");
+    setDepartment("");
+    setReportingTo("");
+    setNoticePeriod("");
     setError("");
     if (!slug) return;
     try {
@@ -216,6 +228,7 @@ export default function App() {
       setJobRole("");
       setPackageRange("");
       setPackageCustom("");
+      setPackageInWords("");
       setProbationMonths("");
       setProbationSalary("");
       setProbationSalaryCustom("");
@@ -223,6 +236,9 @@ export default function App() {
       setEmploymentType("");
       setEmploymentTypeCustom("");
       setJoiningDate("");
+      setDepartment("");
+      setReportingTo("");
+      setNoticePeriod("");
       setShowRoleForm(false);
       setShowCompanyForm(false);
       setNewCompanyName("");
@@ -254,10 +270,14 @@ export default function App() {
     payload.set("clientName", clientName.trim());
     payload.set("joiningDate", joiningDate);
     payload.set("packageRange", packageCustom.trim() || (packageRange === "custom" ? "" : packageRange));
+    payload.set("packageInWords", packageInWords.trim());
     payload.set("probationMonths", probationMonths);
     payload.set("probationSalary", probationSalaryCustom.trim() || (probationSalary === "custom" ? "" : probationSalary));
     payload.set("workLocation", workLocation.trim());
     payload.set("employmentType", employmentTypeCustom.trim() || (employmentType === "custom" ? "" : employmentType));
+    payload.set("department", department.trim());
+    payload.set("reportingTo", reportingTo.trim());
+    payload.set("noticePeriod", noticePeriod.trim());
     if (mode === "excel" && excelFile) payload.set("candidateExcel", excelFile);
 
     const batchId = crypto.randomUUID();
@@ -313,6 +333,10 @@ export default function App() {
     ["package_range", "Full-time salary range"],
     ["probation_months", "Probation period"],
     ["probation_salary_range", "Probation salary / stipend"],
+    ["package_in_words", "Salary amount in words"],
+    ["department", "Department"],
+    ["reporting_to", "Reporting manager"],
+    ["notice_period", "Notice period"],
     ["work_location", "Work location"],
     ["employment_type", "Employment type"],
     ["joining_date", "Joining date"]
@@ -349,7 +373,7 @@ export default function App() {
         </div>
       </div>
       <p className="company-template-hint" id="company-template-hint">
-        DOCX must contain <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>. Optional placeholders include <code>[Work_location]</code>, <code>[Employment_type]</code>, <code>[Date_of_joining]</code>, <code>[Package]</code>, and <code>[Stipend]</code>.
+        DOCX must contain a candidate-name placeholder and a job-role placeholder. It accepts standard tags such as <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>, plus labels such as <code>[Candidate Full Name]</code> and <code>[Designation / Job Title]</code>.
       </p>
       <button className="button button-small" type="button" disabled={savingCompany} onClick={addCompany}>
         {savingCompany ? "Saving template…" : "Save company and template"}
@@ -502,6 +526,13 @@ export default function App() {
                           : <small className="field-note unsupported">This company’s template does not currently have a full-time salary placeholder.</small>}
                       </div>
 
+                      {enabled.has("package_in_words") && (
+                        <div className="field field-spaced">
+                          <label htmlFor="package-in-words">Salary amount in words</label>
+                          <input id="package-in-words" value={packageInWords} onChange={(event) => setPackageInWords(event.target.value)} placeholder="e.g. Four to seven lakhs per annum" required />
+                        </div>
+                      )}
+
                       <div className="field field-spaced">
                         <label htmlFor="probation-months">Probation period</label>
                         <div className="suffix-input">
@@ -612,6 +643,24 @@ export default function App() {
                         <div className="field field-spaced">
                           <label htmlFor="joining-date">Joining date</label>
                           <input id="joining-date" type="date" value={joiningDate} onChange={(event) => setJoiningDate(event.target.value)} />
+                        </div>
+                      )}
+                      {enabled.has("department") && (
+                        <div className="field field-spaced">
+                          <label htmlFor="department">Department</label>
+                          <input id="department" value={department} onChange={(event) => setDepartment(event.target.value)} placeholder="Enter department" required />
+                        </div>
+                      )}
+                      {enabled.has("reporting_to") && (
+                        <div className="field field-spaced">
+                          <label htmlFor="reporting-to">Reporting manager</label>
+                          <input id="reporting-to" value={reportingTo} onChange={(event) => setReportingTo(event.target.value)} placeholder="Name and designation" required />
+                        </div>
+                      )}
+                      {enabled.has("notice_period") && (
+                        <div className="field field-spaced">
+                          <label htmlFor="notice-period">Notice period <span className="unit">days</span></label>
+                          <input id="notice-period" type="number" min="1" value={noticePeriod} onChange={(event) => setNoticePeriod(event.target.value)} placeholder="e.g. 30" required />
                         </div>
                       )}
                       <p className="section-footnote">The form shows terms used by this company’s template.</p>

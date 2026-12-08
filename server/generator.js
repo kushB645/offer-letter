@@ -19,7 +19,11 @@ const fieldLabels = {
   probation_months: "Probation period",
   probation_salary_range: "Probation salary or stipend",
   work_location: "Work location",
-  employment_type: "Employment type"
+  employment_type: "Employment type",
+  package_in_words: "Salary amount in words",
+  department: "Department",
+  reporting_to: "Reporting manager",
+  notice_period: "Notice period"
 };
 
 function indiaDate() {
@@ -260,6 +264,7 @@ export async function generateOfferZip({ projectRoot, profile, templateBuffer: s
       const docxPath = path.join(tempDir, "offer-" + String(index + 1).padStart(4, "0") + ".docx");
       const context = {
         candidate_name: candidate.candidateName,
+        candidate_first_name: candidate.candidateName.trim().split(/\s+/)[0] || "",
         client_name: candidate.clientName,
         company_name: profile.name,
         job_role: values.jobRole,
@@ -271,10 +276,14 @@ export async function generateOfferZip({ projectRoot, profile, templateBuffer: s
         }).format(new Date()),
         joining_date: dateForLetter(values.joiningDate),
         package_range: values.packageRange || rangeText(values.packageMin, values.packageMax),
+        package_in_words: values.packageInWords || "",
         probation_months: values.probationMonths || "",
         probation_salary_range: amountText(values.probationSalary) || rangeText(values.salaryMin, values.salaryMax),
         work_location: values.workLocation || "",
-        employment_type: values.employmentType || ""
+        employment_type: values.employmentType || "",
+        department: values.department || "",
+        reporting_to: values.reportingTo || "",
+        notice_period: values.noticePeriod || ""
       };
       const fields = await renderOfferDocx(preparedTemplate, docxPath, context);
       const missingFields = (profile.enabledFields || []).filter((field) => !fields.has(field));

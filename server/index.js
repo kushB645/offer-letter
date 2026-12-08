@@ -234,6 +234,10 @@ app.post("/api/generate", rateLimit({ windowMs: 10 * 60 * 1000, maxRequests: 8 }
       probationSalary: String(req.body.probationSalary || "").trim(),
       workLocation: String(req.body.workLocation || "").trim(),
       employmentType: String(req.body.employmentType || "").trim(),
+      packageInWords: String(req.body.packageInWords || "").trim(),
+      department: String(req.body.department || "").trim(),
+      reportingTo: String(req.body.reportingTo || "").trim(),
+      noticePeriod: String(req.body.noticePeriod || "").trim(),
       salaryMin: req.body.salaryMin || "",
       salaryMax: req.body.salaryMax || ""
     };
@@ -253,6 +257,18 @@ app.post("/api/generate", rateLimit({ windowMs: 10 * 60 * 1000, maxRequests: 8 }
       }
       if (field === "employment_type" && !values.employmentType) {
         return res.status(400).json({ error: "Choose or enter the employment type." });
+      }
+      if (field === "package_in_words" && !values.packageInWords) {
+        return res.status(400).json({ error: "Enter the full-time salary amount in words." });
+      }
+      if (field === "department" && !values.department) {
+        return res.status(400).json({ error: "Enter the department." });
+      }
+      if (field === "reporting_to" && !values.reportingTo) {
+        return res.status(400).json({ error: "Enter the reporting manager's name and designation." });
+      }
+      if (field === "notice_period" && !values.noticePeriod) {
+        return res.status(400).json({ error: "Enter the notice period in days." });
       }
     }
 
