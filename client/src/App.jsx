@@ -64,6 +64,10 @@ export default function App() {
   const [jobRole, setJobRole] = useState("");
   const [newRole, setNewRole] = useState("");
   const [showRoleForm, setShowRoleForm] = useState(false);
+  const [showCompanyForm, setShowCompanyForm] = useState(false);
+  const [newCompanyName, setNewCompanyName] = useState("");
+  const [newCompanyTemplate, setNewCompanyTemplate] = useState(null);
+  const [savingCompany, setSavingCompany] = useState(false);
   const [mode, setMode] = useState("single");
   const [candidateName, setCandidateName] = useState("");
   const [clientName, setClientName] = useState("");
@@ -152,6 +156,46 @@ export default function App() {
     }
   }
 
+  async function addCompany() {
+    const name = newCompanyName.trim();
+    if (!name) return setError("Enter the company name.");
+    if (!newCompanyTemplate) return setError("Choose the company's .docx offer-letter template.");
+
+    const payload = new FormData();
+    payload.set("companyName", name);
+    payload.set("companyTemplate", newCompanyTemplate);
+    setError("");
+    setNotice("");
+    setSavingCompany(true);
+    try {
+      const response = await fetch("/api/companies", {
+        method: "POST",
+        body: payload,
+        credentials: "same-origin"
+      });
+      const data = await readApiJson(response, "Could not add this company");
+      const addedCompany = data.company;
+      setCompanies((items) => [...items, addedCompany].sort((left, right) => left.name.localeCompare(right.name)));
+      setCompanySlug(addedCompany.slug);
+      setJobRole("");
+      setPackageRange("");
+      setPackageCustom("");
+      setProbationMonths("");
+      setProbationSalary("");
+      setProbationSalaryCustom("");
+      setJoiningDate("");
+      setShowRoleForm(false);
+      setShowCompanyForm(false);
+      setNewCompanyName("");
+      setNewCompanyTemplate(null);
+      setNotice(addedCompany.name + " and its Word template were saved to MySQL.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingCompany(false);
+    }
+  }
+
   async function generate(event) {
     event.preventDefault();
     setError("");
@@ -231,6 +275,45 @@ export default function App() {
     ["joining_date", "Joining date"]
   ];
 
+  const companyForm = showCompanyForm && (
+    <div className="company-add-panel" role="region" aria-label="Add company and offer template">
+      <div className="company-add-heading">
+        <div><strong>Add a company</strong><small>The company and Word template will be saved in MySQL.</small></div>
+        <button className="quiet-button" type="button" onClick={() => setShowCompanyForm(false)}>Cancel</button>
+      </div>
+      <div className="company-add-grid">
+        <div className="field">
+          <label htmlFor="new-company-name">Company name</label>
+          <input
+            id="new-company-name"
+            value={newCompanyName}
+            onChange={(event) => setNewCompanyName(event.target.value)}
+            maxLength={180}
+            placeholder="Enter company name"
+            autoComplete="organization"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="new-company-template">Offer-letter template</label>
+          <input
+            id="new-company-template"
+            key={newCompanyTemplate?.name || "empty-template"}
+            type="file"
+            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            onChange={(event) => setNewCompanyTemplate(event.target.files?.[0] || null)}
+            aria-describedby="company-template-hint"
+          />
+        </div>
+      </div>
+      <p className="company-template-hint" id="company-template-hint">
+        DOCX must contain <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>. Recognized optional placeholders include <code>[Date_of_joining]</code>, <code>[Package]</code>, and <code>[Stipend]</code>.
+      </p>
+      <button className="button button-small" type="button" disabled={savingCompany} onClick={addCompany}>
+        {savingCompany ? "Saving template…" : "Save company and template"}
+      </button>
+    </div>
+  );
+
   return (
     <div className="app-shell">
       <aside className="rail">
@@ -240,7 +323,7 @@ export default function App() {
         <a className="rail-link active" href="#"><span className="rail-icon">＋</span><span>Generate letters</span></a>
         <div className="rail-bottom">
           <span className="secure-dot" />
-          <div><strong>Local workspace</strong><small>Candidate data stays local</small></div>
+          <div><strong>Offer workspace</strong><small>Templates stored in MySQL</small></div>
         </div>
       </aside>
 
@@ -267,7 +350,9 @@ export default function App() {
           {companies.length === 0 ? (
             <section className="empty-state">
               <h2>No company templates found</h2>
-              <p>Check the company profile list and the files in media/company_templates.</p>
+              <p>Add a company and upload its Word offer-letter template.</p>
+              <button className="button button-primary" type="button" onClick={() => setShowCompanyForm(true)}>＋ Add company</button>
+              {companyForm}
             </section>
           ) : (
             <form className="workspace-grid" onSubmit={generate}>
@@ -278,12 +363,16 @@ export default function App() {
                     <span className="section-mark">A</span>
                   </div>
                   <div className="field">
-                    <label htmlFor="company">Company name</label>
+                    <div className="label-line">
+                      <label htmlFor="company">Company name</label>
+                      <button className="inline-action" type="button" onClick={() => setShowCompanyForm((value) => !value)}>＋ Add company</button>
+                    </div>
                     <select id="company" value={companySlug} onChange={(event) => chooseCompany(event.target.value)} required>
                       <option value="">Choose a company</option>
                       {companies.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
                     </select>
                     <small className="field-note">The selected company loads its own offer-letter template.</small>
+                    {companyForm}
                   </div>
                   <div className="field">
                     <div className="label-line">

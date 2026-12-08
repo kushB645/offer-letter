@@ -185,9 +185,9 @@ async function convertToPdfs(docxPaths, outputDir) {
   }
 }
 
-export async function generateOfferZip({ projectRoot, profile, candidates, values, onProgress = () => {} }) {
+export async function generateOfferZip({ projectRoot, profile, templateBuffer: storedTemplateBuffer, candidates, values, onProgress = () => {} }) {
   const templatePath = path.join(projectRoot, "media", "company_templates", profile.template);
-  const templateBuffer = await fs.readFile(templatePath).catch(() => null);
+  const templateBuffer = storedTemplateBuffer || await fs.readFile(templatePath).catch(() => null);
   if (!templateBuffer) throw new Error("The selected company's Word template is missing.");
   const preparedTemplate = prepareOfferTemplate(templateBuffer);
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "letter-studio-"));

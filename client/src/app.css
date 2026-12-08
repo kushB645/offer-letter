@@ -82,6 +82,15 @@ h1, h2, p { margin-top: 0; }
 .inline-action { padding: 2px 0; color: #1b6470; border: 0; background: none; font-size: 11px; font-weight: 700; }
 .inline-action:hover { color: #b07221; }
 .add-role-row { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+.company-add-panel { margin-top: 14px; padding: 15px; border: 1px solid #dce7e2; border-radius: 4px; background: #f7faf8; }
+.company-add-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
+.company-add-heading strong, .company-add-heading small { display: block; }
+.company-add-heading strong { color: #254850; font-size: 13px; }
+.company-add-heading small { margin-top: 4px; color: #849294; font-size: 11px; }
+.company-add-grid { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 12px; }
+.company-add-grid .field { margin: 0; }
+.company-template-hint { margin: 11px 0 12px; color: #738386; font-size: 11px; line-height: 1.6; }
+.company-template-hint code { padding: 1px 4px; border-radius: 3px; background: #eaf0ed; color: #375a60; font: inherit; }
 .button { min-height: 42px; border: 0; border-radius: 4px; padding: 0 17px; font-size: 12px; font-weight: 700; }
 .button-primary { background: var(--sea); color: white; box-shadow: 0 2px 0 #10444e; }
 .button-primary:hover:not(:disabled) { background: #144c57; }
@@ -195,6 +204,7 @@ h1, h2, p { margin-top: 0; }
   .heading-note { display: none; }
   .form-section { padding: 20px 16px; }
   .field-grid, .candidate-fields { grid-template-columns: 1fr; }
+  .company-add-grid { grid-template-columns: 1fr; }
   .choice-row { grid-template-columns: 1fr; }
   .field-grid > .field { margin-bottom: 17px; }
   .submit-row { align-items: stretch; flex-direction: column; }

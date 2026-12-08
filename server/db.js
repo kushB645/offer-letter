@@ -43,6 +43,16 @@ export async function initializeDatabase() {
       "REFERENCES company_profiles(slug) ON DELETE CASCADE" +
     ") CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
   );
+  await pool.query(
+    "CREATE TABLE IF NOT EXISTS company_templates (" +
+      "company_slug VARCHAR(120) NOT NULL PRIMARY KEY, " +
+      "file_name VARCHAR(255) NOT NULL, " +
+      "template_data MEDIUMBLOB NOT NULL, " +
+      "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+      "CONSTRAINT fk_company_template_profile FOREIGN KEY (company_slug) " +
+      "REFERENCES company_profiles(slug) ON DELETE CASCADE" +
+    ") CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+  );
   const here = path.dirname(fileURLToPath(import.meta.url));
   const profilesPath = path.join(here, "data", "company-profiles.json");
   const profiles = JSON.parse(await fs.readFile(profilesPath, "utf8"));
@@ -91,6 +101,45 @@ export async function getCompany(companySlug) {
     [companySlug]
   );
   return rows.length ? mapProfile(rows[0]) : null;
+}
+
+export async function getCompanyTemplateBuffer(companySlug) {
+  const [rows] = await pool.execute(
+    "SELECT template_data FROM company_templates WHERE company_slug = ? LIMIT 1",
+    [companySlug]
+  );
+  return rows.length ? rows[0].template_data : null;
+}
+
+export async function createCompanyWithTemplate({ slug, name, templateFile, templateBuffer, enabledFields }) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [existing] = await connection.execute(
+      "SELECT slug FROM company_profiles WHERE slug = ? OR name = ? LIMIT 1 FOR UPDATE",
+      [slug, name]
+    );
+    if (existing.length) {
+      const error = new Error("A company with this name already exists.");
+      error.code = "COMPANY_EXISTS";
+      throw error;
+    }
+    await connection.execute(
+      "INSERT INTO company_profiles (slug, name, template_file, enabled_fields, active) VALUES (?, ?, ?, ?, TRUE)",
+      [slug, name, templateFile, JSON.stringify(enabledFields)]
+    );
+    await connection.execute(
+      "INSERT INTO company_templates (company_slug, file_name, template_data) VALUES (?, ?, ?)",
+      [slug, templateFile, templateBuffer]
+    );
+    await connection.commit();
+    return { slug, name, template: templateFile, enabledFields };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 export async function getRoles(companySlug) {

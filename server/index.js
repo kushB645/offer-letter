@@ -3,9 +3,19 @@ import express from "express";
 import multer from "multer";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { generateOfferZip, readCandidateWorkbook } from "./generator.js";
-import { getCompanies, getCompany, getRoles, initializeDatabase, saveRole } from "./db.js";
+import { prepareOfferTemplate } from "./documents.js";
+import {
+  createCompanyWithTemplate,
+  getCompanies,
+  getCompany,
+  getCompanyTemplateBuffer,
+  getRoles,
+  initializeDatabase,
+  saveRole
+} from "./db.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(here, "..");
@@ -13,6 +23,17 @@ const app = express();
 const port = Number(process.env.PORT || 4000);
 const host = process.env.HOST || (process.env.RENDER ? "0.0.0.0" : "127.0.0.1");
 const progressById = new Map();
+
+function companySlugForName(name) {
+  const slug = name.normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 120)
+    .replace(/-+$/g, "");
+  return slug || "company-" + randomUUID().slice(0, 8);
+}
 
 function expireProgress(batchId) {
   if (!batchId) return;
@@ -34,6 +55,55 @@ app.get("/api/companies", async (_req, res, next) => {
       profiles.map(async (profile) => ({ ...profile, roles: await getRoles(profile.slug) }))
     );
     res.json(enriched);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/companies", upload.single("companyTemplate"), async (req, res, next) => {
+  try {
+    const name = String(req.body.companyName || "").trim();
+    if (!name || name.length > 180) {
+      return res.status(400).json({ error: "Company name must be between 1 and 180 characters." });
+    }
+    if (!req.file) return res.status(400).json({ error: "Upload the company's .docx offer-letter template." });
+    if (!String(req.file.originalname || "").toLowerCase().endsWith(".docx")) {
+      return res.status(400).json({ error: "Only a Word .docx template can be uploaded." });
+    }
+
+    const slug = companySlugForName(name);
+
+    let preparedTemplate;
+    try {
+      preparedTemplate = prepareOfferTemplate(req.file.buffer);
+    } catch {
+      return res.status(400).json({ error: "This file could not be read as a valid .docx template." });
+    }
+    const enabledFields = [...preparedTemplate.coverage];
+    if (!enabledFields.includes("candidate_name") || !enabledFields.includes("job_role")) {
+      return res.status(400).json({
+        error: "The template must include [CANDIDATE_NAME] and [ROLE] placeholders so each letter can be personalized."
+      });
+    }
+
+    const templateFile = path.basename(String(req.file.originalname || "offer-letter.docx").replace(/\\/g, "/"))
+      .replace(/[\u0000-\u001f]/g, "")
+      .slice(0, 255) || "offer-letter.docx";
+    try {
+      const company = await createCompanyWithTemplate({
+        slug,
+        name,
+        templateFile,
+        templateBuffer: req.file.buffer,
+        enabledFields
+      });
+      return res.status(201).json({ company: { ...company, roles: [] } });
+    } catch (error) {
+      if (error.code === "COMPANY_EXISTS" || error.code === "ER_DUP_ENTRY") {
+        return res.status(409).json({ error: "A company with this name already exists." });
+      }
+      throw error;
+    }
   } catch (error) {
     next(error);
   }
@@ -115,7 +185,8 @@ app.post("/api/generate", upload.single("candidateExcel"), async (req, res, next
     trackProgress({ phase: "preparing", completed: 0, total: candidates.length });
     let result;
     try {
-      result = await generateOfferZip({ projectRoot, profile, candidates, values, onProgress: trackProgress });
+      const templateBuffer = await getCompanyTemplateBuffer(profile.slug);
+      result = await generateOfferZip({ projectRoot, profile, templateBuffer, candidates, values, onProgress: trackProgress });
     } catch (error) {
       trackProgress({ phase: "failed", completed: 0, total: candidates.length });
       expireProgress(batchId);
