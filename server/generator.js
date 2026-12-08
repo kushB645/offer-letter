@@ -57,7 +57,7 @@ function filePiece(value) {
 }
 
 function normalizeHeader(value) {
-  return String(value || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return String(value || "").trim().toLowerCase().replace(/\*/g, "").replace(/[\s-]+/g, "_");
 }
 
 function xmlTextNodes(parent, tagName) {
@@ -111,21 +111,20 @@ export async function readCandidateWorkbook(buffer) {
   }
   const sheets = workbookXml.getElementsByTagName("sheet");
   if (!sheets.length) throw new Error("Excel workbook has no worksheet.");
-  const firstRelationshipId = sheets.item(0).getAttribute("r:id");
   const relationships = relationshipsXml.getElementsByTagName("Relationship");
-  let firstSheetPath = "";
+  const relationshipsById = new Map();
   for (let index = 0; index < relationships.length; index += 1) {
     const relationship = relationships.item(index);
-    if (relationship.getAttribute("Id") !== firstRelationshipId) continue;
-    const target = relationship.getAttribute("Target").replace(/\\/g, "/");
-    firstSheetPath = target.startsWith("/") ? target.slice(1) : path.posix.join("xl", target);
-    break;
+    relationshipsById.set(relationship.getAttribute("Id"), relationship.getAttribute("Target"));
   }
-  if (!firstSheetPath.startsWith("xl/worksheets/") || firstSheetPath.includes("../")) {
-    throw new Error("Excel workbook has an invalid first worksheet reference.");
+  const sheetPaths = [];
+  for (let index = 0; index < sheets.length; index += 1) {
+    const target = String(relationshipsById.get(sheets.item(index).getAttribute("r:id")) || "").replace(/\\/g, "/");
+    const sheetPath = target.startsWith("/") ? target.slice(1) : path.posix.join("xl", target);
+    if (sheetPath.startsWith("xl/worksheets/") && !sheetPath.includes("../")) sheetPaths.push(sheetPath);
   }
+  if (!sheetPaths.length) throw new Error("Excel workbook has no valid worksheet references.");
 
-  const worksheet = parseXml(zip, firstSheetPath);
   const sharedStringsFile = zip.file("xl/sharedStrings.xml");
   const sharedStrings = [];
   if (sharedStringsFile) {
@@ -134,34 +133,39 @@ export async function readCandidateWorkbook(buffer) {
       sharedStrings.push(xmlTextNodes(sharedStringItems.item(index), "t").join(""));
     }
   }
-  const rows = worksheet.getElementsByTagName("row");
-  if (!rows.length) throw new Error("Excel workbook has no worksheet.");
 
+  let rows = null;
   let headers = null;
   let headerRowIndex = -1;
   let candidateColumn = 0;
   let clientColumn = 0;
   let jobRoleColumn = 0;
-  const headerScanRows = Math.min(rows.length, 30);
-  for (let rowIndex = 0; rowIndex < headerScanRows; rowIndex += 1) {
-    const rowCells = rows.item(rowIndex).getElementsByTagName("c");
-    const possibleHeaders = new Map();
-    for (let index = 0; index < rowCells.length; index += 1) {
-      const cell = rowCells.item(index);
-      possibleHeaders.set(normalizeHeader(workbookCellText(cell, sharedStrings)), columnNumber(cell.getAttribute("r")));
+  for (const sheetPath of sheetPaths) {
+    const worksheet = parseXml(zip, sheetPath);
+    const sheetRows = worksheet.getElementsByTagName("row");
+    const headerScanRows = Math.min(sheetRows.length, 100);
+    for (let rowIndex = 0; rowIndex < headerScanRows; rowIndex += 1) {
+      const rowCells = sheetRows.item(rowIndex).getElementsByTagName("c");
+      const possibleHeaders = new Map();
+      for (let index = 0; index < rowCells.length; index += 1) {
+        const cell = rowCells.item(index);
+        possibleHeaders.set(normalizeHeader(workbookCellText(cell, sharedStrings)), columnNumber(cell.getAttribute("r")));
+      }
+      const possibleCandidateColumn = possibleHeaders.get("candidate_name") || possibleHeaders.get("candidate") || possibleHeaders.get("name");
+      const possibleClientColumn = possibleHeaders.get("client_name") || possibleHeaders.get("client");
+      if (!possibleCandidateColumn || !possibleClientColumn) continue;
+      rows = sheetRows;
+      headers = possibleHeaders;
+      headerRowIndex = rowIndex;
+      candidateColumn = possibleCandidateColumn;
+      clientColumn = possibleClientColumn;
+      jobRoleColumn = headers.get("job_role") || headers.get("role") || headers.get("job_title") || headers.get("designation") || 0;
+      break;
     }
-    const possibleCandidateColumn = possibleHeaders.get("candidate_name") || possibleHeaders.get("candidate") || possibleHeaders.get("name");
-    const possibleClientColumn = possibleHeaders.get("client_name") || possibleHeaders.get("client");
-    if (!possibleCandidateColumn || !possibleClientColumn) continue;
-    headers = possibleHeaders;
-    headerRowIndex = rowIndex;
-    candidateColumn = possibleCandidateColumn;
-    clientColumn = possibleClientColumn;
-    jobRoleColumn = headers.get("job_role") || headers.get("role") || headers.get("job_title") || headers.get("designation") || 0;
-    break;
+    if (headers) break;
   }
   if (!headers) {
-    throw new Error("The first worksheet needs a Name, Candidate_Name, or Candidate column and either Client_Name or Client in its first 30 rows.");
+    throw new Error("A worksheet needs a Name, Candidate_Name, or Candidate column and either Client_Name or Client within its first 100 rows.");
   }
 
   const candidates = [];
