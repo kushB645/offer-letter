@@ -191,9 +191,12 @@ app.post("/api/roles", rateLimit({ windowMs: 60 * 60 * 1000, maxRequests: 30 }),
 });
 
 app.get("/api/progress/:batchId", (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.batchId)) {
+    return res.status(400).json({ error: "Invalid batch ID." });
+  }
+  res.setHeader("Cache-Control", "no-store");
   const progress = progressById.get(req.params.batchId);
-  if (!progress) return res.status(404).json({ error: "Batch progress is not available." });
-  return res.json(progress);
+  return res.json(progress || { phase: "uploading", completed: 0, total: 0 });
 });
 
 app.post("/api/generate", rateLimit({ windowMs: 10 * 60 * 1000, maxRequests: 8 }), reserveGenerationRequest, candidateExcelUpload.single("candidateExcel"), async (req, res, next) => {
