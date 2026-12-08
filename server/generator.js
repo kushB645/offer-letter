@@ -5,8 +5,10 @@ import path from "node:path";
 import { createWriteStream } from "node:fs";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
+import { Worker } from "node:worker_threads";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DOMParser } from "@xmldom/xmldom";
+import { PDFDocument } from "pdf-lib";
 import PizZip from "pizzip";
 import { prepareOfferTemplate, renderOfferDocx } from "./documents.js";
 
@@ -219,7 +221,7 @@ function createZip(files, outputPath) {
   });
 }
 
-async function convertPdfBatch(docxPaths, outputDir) {
+async function convertPdfBatch(docxPaths, outputDir, workerId = 0) {
   const libreOffice = process.env.LIBREOFFICE_PATH || "soffice";
   let libreOfficeError;
   const profileDir = await fs.mkdtemp(path.join(os.tmpdir(), "letter-studio-lo-"));
@@ -237,16 +239,8 @@ async function convertPdfBatch(docxPaths, outputDir) {
   }
 
   if (process.platform === "win32") {
-    const cscript = process.env.CSCRIPT_PATH || "cscript.exe";
-    const wordScript = path.join(serverDir, "convert-with-word.vbs");
-    const wordArgs = ["//NoLogo", wordScript];
-    for (const docxPath of docxPaths) wordArgs.push(docxPath, docxPath.replace(/[.]docx$/i, ".pdf"));
     try {
-      await execFileAsync(
-        cscript,
-        wordArgs,
-        { timeout: Math.max(120000, docxPaths.length * 30000), windowsHide: true }
-      );
+      await convertWithWord(docxPaths, outputDir, workerId);
       return;
     } catch (wordError) {
       const detail = wordError.stderr || wordError.stdout || wordError.message || "Microsoft Word could not export the PDF.";
@@ -263,10 +257,347 @@ async function convertPdfBatch(docxPaths, outputDir) {
   throw new Error((libreOfficeError.stderr || libreOfficeError.message || "DOCX to PDF conversion failed.").slice(0, 500));
 }
 
+async function convertWithWord(docxPaths, outputDir, workerId = 0) {
+  const manifestPath = path.join(outputDir, "word-conversion-" + workerId + ".tsv");
+  const manifest = docxPaths
+    .map((docxPath) => docxPath + "\t" + docxPath.replace(/[.]docx$/i, ".pdf"))
+    .join("\r\n");
+  await fs.writeFile(manifestPath, "\uFEFF" + manifest, "utf16le");
+  try {
+    const cscript = process.env.CSCRIPT_PATH || "cscript.exe";
+    const wordScript = path.join(serverDir, "convert-with-word.vbs");
+    await execFileAsync(cscript, ["//NoLogo", wordScript, manifestPath], {
+      timeout: Math.max(120000, docxPaths.length * 30000),
+      windowsHide: true
+    });
+  } finally {
+    await fs.rm(manifestPath, { force: true });
+  }
+}
+
+function localPdfWorkerCount(taskCount) {
+  const configuredWorkers = Number.parseInt(process.env.LOCAL_PDF_WORKERS || "", 10);
+  if (Number.isFinite(configuredWorkers) && configuredWorkers > 0) {
+    return Math.max(1, Math.min(taskCount, 4, os.cpus().length, configuredWorkers));
+  }
+  const memoryWorkers = os.freemem() >= 768 * 1024 * 1024 ? 2 : 1;
+  return Math.max(1, Math.min(taskCount, 2, os.cpus().length, memoryWorkers));
+}
+
+function localRenderWorkerCount(taskCount) {
+  const memoryWorkers = Math.max(1, Math.floor(os.freemem() / (256 * 1024 * 1024)));
+  return Math.max(1, Math.min(taskCount, 4, os.cpus().length, memoryWorkers));
+}
+
+async function renderOfferJobsInWorkers(templateBuffer, jobs, onProgress) {
+  const workerCount = localRenderWorkerCount(jobs.length);
+  if (workerCount === 1) {
+    for (let index = 0; index < jobs.length; index += 1) {
+      await renderOfferDocx({ buffer: templateBuffer }, jobs[index].outputPath, jobs[index].context);
+      onProgress({ phase: "preparing", completed: index + 1, total: jobs.length });
+    }
+    return;
+  }
+
+  const batches = splitIntoWorkers(jobs, workerCount);
+  await new Promise((resolve, reject) => {
+    const workers = [];
+    let completedWorkers = 0;
+    let completedJobs = 0;
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      for (const worker of workers) worker.terminate().catch(() => {});
+      reject(error);
+    };
+
+    for (const batch of batches) {
+      const worker = new Worker(new URL("./render-worker.js", import.meta.url), {
+        workerData: { templateBuffer, jobs: batch },
+        execArgv: process.execArgv.filter((argument) => !argument.startsWith("--input-type")),
+        resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 }
+      });
+      workers.push(worker);
+      worker.on("message", (message) => {
+        if (message.error) {
+          fail(new Error(message.error));
+          return;
+        }
+        if (message.completed) {
+          completedJobs += 1;
+          onProgress({ phase: "preparing", completed: completedJobs, total: jobs.length });
+        }
+      });
+      worker.on("error", fail);
+      worker.on("exit", (code) => {
+        if (code !== 0) {
+          fail(new Error("A local offer-letter preparation worker stopped unexpectedly."));
+          return;
+        }
+        completedWorkers += 1;
+        if (completedWorkers === batches.length && !settled) {
+          settled = true;
+          resolve();
+        }
+      });
+    }
+  });
+}
+
+function documentBodyParts(documentXml) {
+  const opening = /<w:body\b[^>]*>/.exec(documentXml);
+  const closingIndex = documentXml.lastIndexOf("</w:body>");
+  const sectionStart = documentXml.lastIndexOf("<w:sectPr", closingIndex);
+  const sectionClose = "</w:sectPr>";
+  const sectionEnd = documentXml.indexOf(sectionClose, sectionStart) + sectionClose.length;
+  if (!opening || closingIndex < 0 || sectionStart < 0 || sectionEnd < sectionClose.length) {
+    throw new Error("A generated Word letter is missing its document body or section settings.");
+  }
+  return {
+    prefix: documentXml.slice(0, opening.index + opening[0].length),
+    content: documentXml.slice(opening.index + opening[0].length, sectionStart) + documentXml.slice(sectionEnd, closingIndex),
+    section: documentXml.slice(sectionStart, sectionEnd),
+    suffix: documentXml.slice(closingIndex)
+  };
+}
+
+function makeNextPageSection(sectionXml) {
+  let section = sectionXml.replace(/<w:type\b[^>]*\/>/, '<w:type w:val="nextPage"/>');
+  if (!/<w:type\b/.test(section)) {
+    section = section.replace(/(<w:sectPr\b[^>]*>)/, '$1<w:type w:val="nextPage"/>');
+  }
+
+  if (/<w:pgNumType\b[^>]*\/>/.test(section)) {
+    section = section.replace(/<w:pgNumType\b([^>]*)\/>/, (_match, attributes) => {
+      const updated = /\bw:start="[^"]*"/.test(attributes)
+        ? attributes.replace(/\bw:start="[^"]*"/, 'w:start="1"')
+        : attributes + ' w:start="1"';
+      return "<w:pgNumType" + updated + "/>";
+    });
+  } else {
+    const pageNumberSettings = '<w:pgNumType w:start="1"/>';
+    if (/<w:pgMar\b[^>]*\/>/.test(section)) {
+      section = section.replace(/(<w:pgMar\b[^>]*\/>)/, "$1" + pageNumberSettings);
+    } else {
+      section = section.replace(/(<w:cols\b)/, pageNumberSettings + "$1");
+    }
+  }
+
+  return "<w:p><w:pPr>" + section + "</w:pPr></w:p>";
+}
+
+function remapCandidateMarkup(content, candidateIndex, identity) {
+  const bookmarkIds = new Map();
+  const bookmarkNames = new Map();
+  content = content.replace(/<(w:bookmarkStart|w:bookmarkEnd)\b([^>]*)\/>/g, (match, element, attributes) => {
+    const oldId = attributes.match(/\bw:id="([^"]+)"/)?.[1];
+    if (oldId == null) return match;
+    if (!bookmarkIds.has(oldId)) bookmarkIds.set(oldId, identity.bookmark++);
+    attributes = attributes.replace(/\bw:id="[^"]+"/, 'w:id="' + bookmarkIds.get(oldId) + '"');
+    if (element === "w:bookmarkStart") {
+      const oldName = attributes.match(/\bw:name="([^"]+)"/)?.[1];
+      if (oldName) {
+        if (!bookmarkNames.has(oldName)) {
+          const suffix = "_C" + candidateIndex;
+          bookmarkNames.set(oldName, oldName.slice(0, 40 - suffix.length) + suffix);
+        }
+        attributes = attributes.replace(/\bw:name="[^"]+"/, 'w:name="' + bookmarkNames.get(oldName) + '"');
+      }
+    }
+    return "<" + element + attributes + "/>";
+  });
+  if (bookmarkNames.size) {
+    content = content.replace(/(<w:hyperlink\b[^>]*\bw:anchor=")([^"]+)(")/g, (match, before, name, after) => {
+      return before + (bookmarkNames.get(name) || name) + after;
+    });
+  }
+
+  content = content
+    .replace(/w14:paraId="[^"]*"/g, () => 'w14:paraId="' + (identity.paragraph++).toString(16).padStart(8, "0") + '"')
+    .replace(/w14:textId="[^"]*"/g, () => 'w14:textId="' + (identity.text++).toString(16).padStart(8, "0") + '"')
+    .replace(/(<wp:docPr\b[^>]*\bid=")[^"]+("[^>]*>)/g, (_match, before, after) => before + identity.drawing++ + after)
+    .replace(/(<wp:cNvPr\b[^>]*\bid=")[^"]+("[^>]*>)/g, (_match, before, after) => before + identity.drawing++ + after)
+    .replace(/(<w:id\b[^>]*\bw:val=")[^"]+("[^>]*\/>)/g, (_match, before, after) => before + identity.contentControl++ + after);
+
+  const paragraphOpening = /<w:p\b[^>]*>/.exec(content);
+  if (!paragraphOpening) throw new Error("A generated Word letter does not contain a paragraph for its page marker.");
+  const afterOpening = paragraphOpening.index + paragraphOpening[0].length;
+  const paragraphProperties = /^\s*<w:pPr\b[\s\S]*?<\/w:pPr>/.exec(content.slice(afterOpening));
+  const markerPosition = afterOpening + (paragraphProperties?.[0].length || 0);
+  const markerId = identity.bookmark++;
+  const marker = '<w:bookmarkStart w:id="' + markerId + '" w:name="OfferCandidate_' + candidateIndex + '"/>' +
+    '<w:bookmarkEnd w:id="' + markerId + '"/>';
+  return content.slice(0, markerPosition) + marker + content.slice(markerPosition);
+}
+
+async function mergeCandidateDocxBatch(templateBuffer, docxPaths, combinedPath) {
+  const combinedZip = new PizZip(templateBuffer);
+  const baseParts = documentBodyParts(combinedZip.file("word/document.xml").asText());
+  const identity = { bookmark: 1, paragraph: 1, text: 1, drawing: 1, contentControl: 1 };
+  const body = [];
+  let finalSection = "";
+
+  for (let index = 0; index < docxPaths.length; index += 1) {
+    const candidateZip = new PizZip(await fs.readFile(docxPaths[index]));
+    const candidateParts = documentBodyParts(candidateZip.file("word/document.xml").asText());
+    body.push(remapCandidateMarkup(candidateParts.content, index + 1, identity));
+    if (index + 1 < docxPaths.length) body.push(makeNextPageSection(candidateParts.section));
+    else finalSection = candidateParts.section;
+  }
+
+  combinedZip.file("word/document.xml", baseParts.prefix + body.join("") + finalSection + baseParts.suffix);
+  await fs.writeFile(combinedPath, combinedZip.generate({ type: "nodebuffer" }));
+}
+
+async function convertCombinedDocxBatch(docxPaths, outputFiles, templateBuffer, outputDir, onProgress) {
+  const workerCount = localPdfWorkerCount(docxPaths.length);
+  const batches = splitIntoWorkers(docxPaths.map((docxPath, index) => ({ docxPath, index })), workerCount);
+  const partsDir = path.join(outputDir, "word-batches");
+  await fs.mkdir(partsDir, { recursive: true });
+  let completed = 0;
+
+  try {
+    await runBatches(batches, workerCount, async (batch, workerId) => {
+      const batchDir = path.join(partsDir, "worker-" + workerId);
+      await fs.mkdir(batchDir, { recursive: true });
+      const combinedPath = path.join(batchDir, "combined.docx");
+      const combinedPdf = path.join(batchDir, "combined.pdf");
+      const pageMapPath = path.join(batchDir, "pages.txt");
+      await mergeCandidateDocxBatch(templateBuffer, batch.map((item) => item.docxPath), combinedPath);
+
+      const cscript = process.env.CSCRIPT_PATH || "cscript.exe";
+      const wordScript = path.join(serverDir, "convert-batch-with-word.vbs");
+      await execFileAsync(cscript, ["//NoLogo", wordScript, combinedPath, combinedPdf, pageMapPath, String(batch.length)], {
+        timeout: Math.max(180000, batch.length * 30000),
+        windowsHide: true
+      });
+
+      const pageMap = (await fs.readFile(pageMapPath, "utf8"))
+        .split(/\r?\n/)
+        .map((value) => Number.parseInt(value.trim(), 10))
+        .filter(Number.isFinite);
+      const totalPages = pageMap[0];
+      const candidateStarts = pageMap.slice(1);
+      if (!totalPages || candidateStarts.length !== batch.length || candidateStarts.some((page, index) =>
+        page < 1 || page > totalPages || (index > 0 && page <= candidateStarts[index - 1]))) {
+        throw new Error("Word returned invalid page positions for the generated offer letters.");
+      }
+
+      const sourcePdf = await PDFDocument.load(await fs.readFile(combinedPdf));
+      if (sourcePdf.getPageCount() !== totalPages) {
+        throw new Error("Word's page map did not match the exported PDF.");
+      }
+      for (let index = 0; index < batch.length; index += 1) {
+        const firstPage = candidateStarts[index];
+        const lastPage = (candidateStarts[index + 1] || totalPages + 1) - 1;
+        const pageIndexes = Array.from({ length: lastPage - firstPage + 1 }, (_, page) => firstPage - 1 + page);
+        const candidatePdf = await PDFDocument.create();
+        const pages = await candidatePdf.copyPages(sourcePdf, pageIndexes);
+        pages.forEach((page) => candidatePdf.addPage(page));
+        await fs.writeFile(outputFiles[batch[index].index].path, await candidatePdf.save({ useObjectStreams: false }));
+        completed += 1;
+        onProgress({ phase: "converting", completed, total: docxPaths.length });
+      }
+    });
+  } finally {
+    await fs.rm(partsDir, { recursive: true, force: true });
+  }
+}
+
+function splitIntoWorkers(paths, workerCount) {
+  const batches = [];
+  const batchSize = Math.ceil(paths.length / workerCount);
+  for (let start = 0; start < paths.length; start += batchSize) {
+    batches.push(paths.slice(start, start + batchSize));
+  }
+  return batches;
+}
+
+function splitForWindowsCommandLine(paths, executable, outputDir) {
+  const maxCommandChars = process.platform === "win32" ? 24000 : 1000000;
+  const baseChars = executable.length + outputDir.length + 512;
+  const batches = [];
+  let batch = [];
+  let commandChars = baseChars;
+  for (const docxPath of paths) {
+    const nextChars = docxPath.length + 4;
+    if (batch.length && commandChars + nextChars > maxCommandChars) {
+      batches.push(batch);
+      batch = [];
+      commandChars = baseChars;
+    }
+    batch.push(docxPath);
+    commandChars += nextChars;
+  }
+  if (batch.length) batches.push(batch);
+  return batches;
+}
+
+async function runBatches(batches, workerCount, runBatch) {
+  let nextBatch = 0;
+  let stopped = false;
+  let firstError = null;
+  const workers = Array.from({ length: Math.min(workerCount, batches.length) }, async (_, workerId) => {
+    while (!stopped) {
+      const batchIndex = nextBatch++;
+      if (batchIndex >= batches.length) return;
+      try {
+        await runBatch(batches[batchIndex], workerId);
+      } catch (error) {
+        firstError ||= error;
+        stopped = true;
+      }
+    }
+  });
+  await Promise.all(workers);
+  if (firstError) throw firstError;
+}
+
 async function convertToPdfs(docxPaths, outputDir) {
-  const pdfsPerLibreOfficeRun = process.env.RENDER ? 30 : 100;
-  for (let start = 0; start < docxPaths.length; start += pdfsPerLibreOfficeRun) {
-    await convertPdfBatch(docxPaths.slice(start, start + pdfsPerLibreOfficeRun), outputDir);
+  if (!docxPaths.length) return;
+  if (process.env.RENDER || process.platform !== "win32") {
+    for (let start = 0; start < docxPaths.length; start += 30) {
+      await convertPdfBatch(docxPaths.slice(start, start + 30), outputDir);
+    }
+    return;
+  }
+
+  const workerCount = localPdfWorkerCount(docxPaths.length);
+  const libreOffice = process.env.LIBREOFFICE_PATH || "soffice";
+  let libreOfficeAvailable = true;
+  try {
+    await execFileAsync(libreOffice, ["--version"], { timeout: 15000, windowsHide: true });
+  } catch {
+    libreOfficeAvailable = false;
+  }
+
+  if (!libreOfficeAvailable && process.platform === "win32") {
+    const batches = splitIntoWorkers(docxPaths, workerCount);
+    try {
+      await runBatches(batches, workerCount, (batch, workerId) => convertWithWord(batch, outputDir, workerId));
+    } catch (error) {
+      const detail = error.stderr || error.stdout || error.message || "Microsoft Word could not export the PDFs.";
+      throw new Error(("LibreOffice was not found, and Word PDF export failed: " + detail).slice(0, 600));
+    }
+    return;
+  }
+  if (!libreOfficeAvailable) {
+    throw new Error("LibreOffice was not found. Install it and set LIBREOFFICE_PATH to its executable.");
+  }
+
+  const batches = splitForWindowsCommandLine(docxPaths, libreOffice, outputDir);
+  await runBatches(batches, workerCount, (batch, workerId) => convertPdfBatch(batch, outputDir, workerId));
+}
+
+async function useCombinedWordBatch() {
+  if (process.env.RENDER || process.platform !== "win32") return false;
+  const libreOffice = process.env.LIBREOFFICE_PATH || "soffice";
+  try {
+    await execFileAsync(libreOffice, ["--version"], { timeout: 15000, windowsHide: true });
+    return false;
+  } catch {
+    return true;
   }
 }
 
@@ -278,43 +609,47 @@ export async function generateOfferZip({ projectRoot, profile, templateBuffer: s
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "letter-studio-"));
   const outputFiles = [];
   const docxPaths = [];
+  const renderJobs = [];
   const filenameCounts = new Map();
   try {
+    const missingFields = (profile.enabledFields || []).filter((field) => !preparedTemplate.coverage.has(field));
+    if (missingFields.length) {
+      const labels = missingFields.map((field) => fieldLabels[field] || field).join(", ");
+      throw new Error(
+        profile.name + " template does not have dynamic fields for: " + labels +
+        ". Add the matching placeholders to its Word file before generating."
+      );
+    }
+    const sharedContext = {
+      current_date: new Intl.DateTimeFormat("en-IN", {
+        day: "2-digit",
+        month: "long",
+        year: "numeric",
+        timeZone: "Asia/Kolkata"
+      }).format(new Date()),
+      joining_date: dateForLetter(values.joiningDate),
+      package_range: values.packageRange || rangeText(values.packageMin, values.packageMax),
+      package_in_words: values.packageInWords || "",
+      probation_months: values.probationMonths || "",
+      probation_salary_range: amountText(values.probationSalary) || rangeText(values.salaryMin, values.salaryMax),
+      work_location: values.workLocation || "",
+      employment_type: values.employmentType || "",
+      department: values.department || "",
+      reporting_to: values.reportingTo || "",
+      notice_period: values.noticePeriod || ""
+    };
+    const combinedWordBatch = await useCombinedWordBatch();
     for (let index = 0; index < candidates.length; index += 1) {
       const candidate = candidates[index];
       const docxPath = path.join(tempDir, "offer-" + String(index + 1).padStart(4, "0") + ".docx");
       const context = {
+        ...sharedContext,
         candidate_name: candidate.candidateName,
         candidate_first_name: candidate.candidateName.trim().split(/\s+/)[0] || "",
         client_name: candidate.clientName,
         company_name: profile.name,
-        job_role: candidate.jobRole || values.jobRole,
-        current_date: new Intl.DateTimeFormat("en-IN", {
-          day: "2-digit",
-          month: "long",
-          year: "numeric",
-          timeZone: "Asia/Kolkata"
-        }).format(new Date()),
-        joining_date: dateForLetter(values.joiningDate),
-        package_range: values.packageRange || rangeText(values.packageMin, values.packageMax),
-        package_in_words: values.packageInWords || "",
-        probation_months: values.probationMonths || "",
-        probation_salary_range: amountText(values.probationSalary) || rangeText(values.salaryMin, values.salaryMax),
-        work_location: values.workLocation || "",
-        employment_type: values.employmentType || "",
-        department: values.department || "",
-        reporting_to: values.reportingTo || "",
-        notice_period: values.noticePeriod || ""
+        job_role: candidate.jobRole || values.jobRole
       };
-      const fields = await renderOfferDocx(preparedTemplate, docxPath, context);
-      const missingFields = (profile.enabledFields || []).filter((field) => !fields.has(field));
-      if (missingFields.length) {
-        const labels = missingFields.map((field) => fieldLabels[field] || field).join(", ");
-        throw new Error(
-          profile.name + " template does not have dynamic fields for: " + labels +
-          ". Add the matching placeholders to its Word file before generating."
-        );
-      }
       const pdfPath = docxPath.replace(/\.docx$/i, ".pdf");
       const baseName = filePiece(candidate.candidateName) + "_" + filePiece(profile.name) + "_OfferLetter";
       const occurrence = (filenameCounts.get(baseName) || 0) + 1;
@@ -324,28 +659,41 @@ export async function generateOfferZip({ projectRoot, profile, templateBuffer: s
         name: baseName + (occurrence > 1 ? "-" + occurrence : "") + ".pdf"
       });
       docxPaths.push(docxPath);
-      onProgress({ phase: "preparing", completed: index + 1, total: candidates.length });
+      renderJobs.push({ outputPath: docxPath, context });
+    }
+
+    if (process.env.RENDER || process.platform !== "win32") {
+      for (let index = 0; index < renderJobs.length; index += 1) {
+        await renderOfferDocx(preparedTemplate, renderJobs[index].outputPath, renderJobs[index].context);
+        onProgress({ phase: "preparing", completed: index + 1, total: candidates.length });
+      }
+    } else {
+      await renderOfferJobsInWorkers(preparedTemplate.buffer, renderJobs, onProgress);
     }
 
     onProgress({ phase: "converting", completed: 0, total: candidates.length });
-    let conversionActive = true;
-    const progressTimer = setInterval(async () => {
+    if (combinedWordBatch) {
+      await convertCombinedDocxBatch(docxPaths, outputFiles, preparedTemplate.buffer, tempDir, onProgress);
+    } else {
+      let conversionActive = true;
+      const progressTimer = setInterval(async () => {
+        try {
+          const files = await fs.readdir(tempDir);
+          if (conversionActive) {
+            onProgress({
+              phase: "converting",
+              completed: files.filter((file) => file.toLowerCase().endsWith(".pdf")).length,
+              total: candidates.length
+            });
+          }
+        } catch { /* Conversion errors are reported by the converter. */ }
+      }, 1000);
       try {
-        const files = await fs.readdir(tempDir);
-        if (conversionActive) {
-          onProgress({
-            phase: "converting",
-            completed: files.filter((file) => file.toLowerCase().endsWith(".pdf")).length,
-            total: candidates.length
-          });
-        }
-      } catch { /* Conversion errors are reported by the converter. */ }
-    }, 1000);
-    try {
-      await convertToPdfs(docxPaths, tempDir);
-    } finally {
-      conversionActive = false;
-      clearInterval(progressTimer);
+        await convertToPdfs(docxPaths, tempDir);
+      } finally {
+        conversionActive = false;
+        clearInterval(progressTimer);
+      }
     }
     await Promise.all(docxPaths.map((docxPath) => fs.rm(docxPath, { force: true })));
     for (let index = 0; index < outputFiles.length; index += 1) {

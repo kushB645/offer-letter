@@ -9,7 +9,8 @@ Starter web app for generating company-specific offer letters from the nine supp
 - MySQL with mysql2: stores company profiles, uploaded company DOCX templates, and job roles.
 - PizZip and xmldom: read the first worksheet from a bounded `.xlsx` archive without ExcelJS's older nested ZIP dependencies.
 - Docxtemplater and PizZip: fills Word placeholders while keeping the supplied DOCX layout.
-- LibreOffice: converts the filled DOCX file to PDF without opening a desktop window; on Windows, installed Microsoft Word is used as a fallback.
+- LibreOffice or Microsoft Word: converts filled DOCX files to PDF. On local Windows runs without LibreOffice, Word exports each memory-safe batch as one PDF, then the app splits it into one PDF per candidate.
+- Node worker threads: prepare local candidate DOCX files in parallel. `pdf-lib` splits the local batch PDF back into separate candidate files.
 - Archiver: creates the final ZIP from the generated PDFs.
 
 The nine supplied company profiles are seeded from server/data/company-profiles.json and their DOCX files live in media/company_templates. Companies added in the UI and their DOCX templates are stored in MySQL. Common roles are built into the dropdown; company-specific roles are stored in MySQL.
@@ -59,7 +60,7 @@ To deploy it:
 4. Review the app service and Singapore region, then apply the Blueprint. Render builds and starts the web app.
 5. Open the `offer-letter-studio` web service URL and try a one-candidate Excel file first. New commits to the connected branch deploy automatically.
 
-The Blueprint uses Render's **Free** web service and can sleep when idle. On Render, PDF conversion uses one LibreOffice process at a time and up to 30 documents per process to keep memory use lower. Local runs use up to 100 documents per process by default. Your Aiven MySQL charges are separate. See [Render's free service limits](https://render.com/docs/free).
+The Blueprint uses Render's **Free** web service and can sleep when idle. On Render, PDF conversion uses one LibreOffice process at a time and up to 30 documents per process to keep memory use lower. Local Windows runs with Word default to one or two conversion workers based on free memory. `LOCAL_PDF_WORKERS` can override that choice from 1 to 4, but higher values use more RAM and may slow down low-memory PCs. Your Aiven MySQL charges are separate. See [Render's free service limits](https://render.com/docs/free).
 
 Generated ZIPs are temporary and downloaded in the request. Company and role changes and letter generation are all publicly reachable and rate-limited per IP. Anyone with the URL can add company profiles or roles, or generate letters. Keep `.env` and the Aiven password out of GitHub.
 
