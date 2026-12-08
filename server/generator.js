@@ -252,85 +252,76 @@ export async function generateOfferZip({ projectRoot, profile, templateBuffer: s
   const preparedTemplate = prepareOfferTemplate(templateBuffer);
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "letter-studio-"));
   const outputFiles = [];
+  const docxPaths = [];
   const filenameCounts = new Map();
-  const candidateBatchSize = 30;
   try {
-    for (let batchStart = 0; batchStart < candidates.length; batchStart += candidateBatchSize) {
-      const batch = candidates.slice(batchStart, batchStart + candidateBatchSize);
-      const batchOutputs = [];
-      const docxPaths = [];
-
-      for (let batchIndex = 0; batchIndex < batch.length; batchIndex += 1) {
-        const index = batchStart + batchIndex;
-        const candidate = batch[batchIndex];
-        const docxPath = path.join(tempDir, "offer-" + String(index + 1).padStart(4, "0") + ".docx");
-        const context = {
-          candidate_name: candidate.candidateName,
-          client_name: candidate.clientName,
-          company_name: profile.name,
-          job_role: values.jobRole,
-          current_date: new Intl.DateTimeFormat("en-IN", {
-            day: "2-digit",
-            month: "long",
-            year: "numeric",
-            timeZone: "Asia/Kolkata"
-          }).format(new Date()),
-          joining_date: dateForLetter(values.joiningDate),
-          package_range: values.packageRange || rangeText(values.packageMin, values.packageMax),
-          probation_months: values.probationMonths || "",
-          probation_salary_range: amountText(values.probationSalary) || rangeText(values.salaryMin, values.salaryMax),
-          work_location: values.workLocation || "",
-          employment_type: values.employmentType || ""
-        };
-        const fields = await renderOfferDocx(preparedTemplate, docxPath, context);
-        const missingFields = (profile.enabledFields || []).filter((field) => !fields.has(field));
-        if (missingFields.length) {
-          const labels = missingFields.map((field) => fieldLabels[field] || field).join(", ");
-          throw new Error(
-            profile.name + " template does not have dynamic fields for: " + labels +
-            ". Add the matching placeholders to its Word file before generating."
-          );
-        }
-        const pdfPath = docxPath.replace(/\.docx$/i, ".pdf");
-        const baseName = filePiece(candidate.candidateName) + "_" + filePiece(profile.name) + "_OfferLetter";
-        const occurrence = (filenameCounts.get(baseName) || 0) + 1;
-        filenameCounts.set(baseName, occurrence);
-        batchOutputs.push({
-          path: pdfPath,
-          name: baseName + (occurrence > 1 ? "-" + occurrence : "") + ".pdf"
-        });
-        docxPaths.push(docxPath);
-        onProgress({ phase: "preparing", completed: index + 1, total: candidates.length });
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      const docxPath = path.join(tempDir, "offer-" + String(index + 1).padStart(4, "0") + ".docx");
+      const context = {
+        candidate_name: candidate.candidateName,
+        client_name: candidate.clientName,
+        company_name: profile.name,
+        job_role: values.jobRole,
+        current_date: new Intl.DateTimeFormat("en-IN", {
+          day: "2-digit",
+          month: "long",
+          year: "numeric",
+          timeZone: "Asia/Kolkata"
+        }).format(new Date()),
+        joining_date: dateForLetter(values.joiningDate),
+        package_range: values.packageRange || rangeText(values.packageMin, values.packageMax),
+        probation_months: values.probationMonths || "",
+        probation_salary_range: amountText(values.probationSalary) || rangeText(values.salaryMin, values.salaryMax),
+        work_location: values.workLocation || "",
+        employment_type: values.employmentType || ""
+      };
+      const fields = await renderOfferDocx(preparedTemplate, docxPath, context);
+      const missingFields = (profile.enabledFields || []).filter((field) => !fields.has(field));
+      if (missingFields.length) {
+        const labels = missingFields.map((field) => fieldLabels[field] || field).join(", ");
+        throw new Error(
+          profile.name + " template does not have dynamic fields for: " + labels +
+          ". Add the matching placeholders to its Word file before generating."
+        );
       }
+      const pdfPath = docxPath.replace(/\.docx$/i, ".pdf");
+      const baseName = filePiece(candidate.candidateName) + "_" + filePiece(profile.name) + "_OfferLetter";
+      const occurrence = (filenameCounts.get(baseName) || 0) + 1;
+      filenameCounts.set(baseName, occurrence);
+      outputFiles.push({
+        path: pdfPath,
+        name: baseName + (occurrence > 1 ? "-" + occurrence : "") + ".pdf"
+      });
+      docxPaths.push(docxPath);
+      onProgress({ phase: "preparing", completed: index + 1, total: candidates.length });
+    }
 
-      onProgress({ phase: "converting", completed: batchStart, total: candidates.length });
-      let conversionActive = true;
-      const progressTimer = setInterval(async () => {
-        try {
-          const files = await fs.readdir(tempDir);
-          if (conversionActive) {
-            onProgress({
-              phase: "converting",
-              completed: files.filter((file) => file.toLowerCase().endsWith(".pdf")).length,
-              total: candidates.length
-            });
-          }
-        } catch { /* Conversion errors are reported by the converter. */ }
-      }, 1000);
+    onProgress({ phase: "converting", completed: 0, total: candidates.length });
+    let conversionActive = true;
+    const progressTimer = setInterval(async () => {
       try {
-        await convertToPdfs(docxPaths, tempDir);
-      } finally {
-        conversionActive = false;
-        clearInterval(progressTimer);
-      }
-      await Promise.all(docxPaths.map((docxPath) => fs.rm(docxPath, { force: true })));
-      for (let index = 0; index < batchOutputs.length; index += 1) {
-        await fs.access(batchOutputs[index].path).catch(() => {
-          throw new Error("The PDF converter did not create the PDF for " + batch[index].candidateName + ".");
-        });
-      }
-      outputFiles.push(...batchOutputs);
-      onProgress({ phase: "converting", completed: batchStart + batch.length, total: candidates.length });
+        const files = await fs.readdir(tempDir);
+        if (conversionActive) {
+          onProgress({
+            phase: "converting",
+            completed: files.filter((file) => file.toLowerCase().endsWith(".pdf")).length,
+            total: candidates.length
+          });
+        }
+      } catch { /* Conversion errors are reported by the converter. */ }
+    }, 1000);
+    try {
+      await convertToPdfs(docxPaths, tempDir);
+    } finally {
+      conversionActive = false;
+      clearInterval(progressTimer);
+    }
+    await Promise.all(docxPaths.map((docxPath) => fs.rm(docxPath, { force: true })));
+    for (let index = 0; index < outputFiles.length; index += 1) {
+      await fs.access(outputFiles[index].path).catch(() => {
+        throw new Error("The PDF converter did not create the PDF for " + candidates[index].candidateName + ".");
+      });
     }
 
     const clientName = candidates[0].clientName;
