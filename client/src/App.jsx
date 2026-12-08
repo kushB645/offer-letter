@@ -14,6 +14,7 @@ const packageRanges = [{ value: "4-7", label: "₹4–7 LPA" }];
 
 const probationSalaries = ["10000", "12000", "12500", "15000"];
 const employmentTypes = ["Full-time", "Part-time", "Contract", "Internship", "Temporary"];
+const workLocations = ["Work from home", "Hybrid", "Work from office"];
 
 const commonJobRoles = [
   "Sales Executive",
@@ -532,14 +533,15 @@ export default function App() {
                       </div>
                       <div className="field">
                         <label htmlFor="work-location">Work location</label>
-                        <input
+                        <select
                           id="work-location"
-                          type="text"
                           value={workLocation}
                           onChange={(event) => setWorkLocation(event.target.value)}
-                          placeholder="e.g. New Delhi or Remote"
                           required={enabled.has("work_location")}
-                        />
+                        >
+                          <option value="">Choose a work location</option>
+                          {workLocations.map((location) => <option key={location} value={location}>{location}</option>)}
+                        </select>
                         {!enabled.has("work_location") && (
                           <small className="field-note unsupported">This company’s template does not currently have a work-location placeholder.</small>
                         )}
