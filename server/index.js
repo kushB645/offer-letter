@@ -1,0 +1,170 @@
+import "dotenv/config";
+import express from "express";
+import multer from "multer";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { generateOfferZip, readCandidateWorkbook } from "./generator.js";
+import { getCompanies, getCompany, getRoles, initializeDatabase, saveRole } from "./db.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const projectRoot = path.resolve(here, "..");
+const app = express();
+const port = Number(process.env.PORT || 4000);
+const host = process.env.HOST || (process.env.RENDER ? "0.0.0.0" : "127.0.0.1");
+const progressById = new Map();
+
+function expireProgress(batchId) {
+  if (!batchId) return;
+  const timer = setTimeout(() => progressById.delete(batchId), 5 * 60 * 1000);
+  timer.unref();
+}
+
+app.use(express.json({ limit: "1mb" }));
+app.get("/health", (_req, res) => res.status(200).send("ok"));
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 }
+});
+
+app.get("/api/companies", async (_req, res, next) => {
+  try {
+    const profiles = await getCompanies();
+    const enriched = await Promise.all(
+      profiles.map(async (profile) => ({ ...profile, roles: await getRoles(profile.slug) }))
+    );
+    res.json(enriched);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/roles", async (req, res, next) => {
+  try {
+    const { companySlug, title } = req.body || {};
+    const role = String(title || "").trim();
+    if (!(await getCompany(companySlug))) {
+      return res.status(400).json({ error: "Choose a valid company." });
+    }
+    if (!role || role.length > 160) return res.status(400).json({ error: "Role must be 1 to 160 characters." });
+    const roles = await saveRole(companySlug, role);
+    return res.json({ roles });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/progress/:batchId", (req, res) => {
+  const progress = progressById.get(req.params.batchId);
+  if (!progress) return res.status(404).json({ error: "Batch progress is not available." });
+  return res.json(progress);
+});
+
+app.post("/api/generate", upload.single("candidateExcel"), async (req, res, next) => {
+  try {
+    const batchId = /^[0-9a-f-]{36}$/i.test(String(req.body.batchId || "")) ? req.body.batchId : "";
+    const trackProgress = (progress) => {
+      if (batchId) progressById.set(batchId, progress);
+    };
+    const profile = await getCompany(req.body.companySlug);
+    if (!profile) return res.status(400).json({ error: "Choose a company." });
+    const jobRole = String(req.body.jobRole || "").trim();
+    if (!jobRole) return res.status(400).json({ error: "Choose or add a job role." });
+
+    let candidates;
+    if (req.body.mode === "excel") {
+      if (!req.file) return res.status(400).json({ error: "Upload an .xlsx candidate file." });
+      try {
+        candidates = await readCandidateWorkbook(req.file.buffer);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+    } else {
+      const candidateName = String(req.body.candidateName || "").trim();
+      const clientName = String(req.body.clientName || "").trim();
+      if (!candidateName || !clientName) {
+        return res.status(400).json({ error: "Enter both candidate and client names." });
+      }
+      candidates = [{ candidateName, clientName }];
+    }
+
+    const values = {
+      jobRole,
+      joiningDate: req.body.joiningDate || "",
+      packageRange: String(req.body.packageRange || "").trim(),
+      packageMin: req.body.packageMin || "",
+      packageMax: req.body.packageMax || "",
+      probationMonths: req.body.probationMonths || "",
+      probationSalary: String(req.body.probationSalary || "").trim(),
+      salaryMin: req.body.salaryMin || "",
+      salaryMax: req.body.salaryMax || ""
+    };
+    for (const field of profile.enabledFields || []) {
+      if (field === "joining_date" && !values.joiningDate) return res.status(400).json({ error: "Enter the joining date." });
+      if (field === "package_range" && !values.packageRange && (!values.packageMin || !values.packageMax)) {
+        return res.status(400).json({ error: "Choose or enter a full-time salary range." });
+      }
+      if (field === "probation_months" && !values.probationMonths) {
+        return res.status(400).json({ error: "Enter the probation period." });
+      }
+      if (field === "probation_salary_range" && !values.probationSalary && (!values.salaryMin || !values.salaryMax)) {
+        return res.status(400).json({ error: "Choose or enter a probation salary or stipend amount." });
+      }
+    }
+
+    trackProgress({ phase: "preparing", completed: 0, total: candidates.length });
+    let result;
+    try {
+      result = await generateOfferZip({ projectRoot, profile, candidates, values, onProgress: trackProgress });
+    } catch (error) {
+      trackProgress({ phase: "failed", completed: 0, total: candidates.length });
+      expireProgress(batchId);
+      return res.status(422).json({ error: error.message || "Offer letters could not be generated." });
+    }
+    res.download(result.zipPath, result.zipName, async (error) => {
+      await fs.rm(result.tempDir, { recursive: true, force: true });
+      trackProgress({ phase: "done", completed: candidates.length, total: candidates.length });
+      expireProgress(batchId);
+      if (error && !res.headersSent) next(error);
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.use((error, _req, res, _next) => {
+  console.error(error);
+  if (res.headersSent) return;
+  const status = error instanceof multer.MulterError ? 400 : 500;
+  res.status(status).json({ error: error.message || "The request could not be completed." });
+});
+
+const builtClient = path.join(projectRoot, "client", "dist");
+app.use(express.static(builtClient));
+app.use((req, res) => {
+  if (req.path.startsWith("/api/")) return res.status(404).json({ error: "API route not found." });
+  return res.sendFile(path.join(builtClient, "index.html"));
+});
+
+async function initializeDatabaseWithRetry() {
+  const maxAttempts = 30;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await initializeDatabase();
+      return;
+    } catch (error) {
+      if (attempt === maxAttempts) throw error;
+      console.error("MySQL is not ready yet (" + attempt + "/" + maxAttempts + "): " + error.message);
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+  }
+}
+
+initializeDatabaseWithRetry()
+  .then(() => {
+    app.listen(port, host, () => console.log("Offer Letter Studio listening on http://" + host + ":" + port));
+  })
+  .catch((error) => {
+    console.error("MySQL startup failed:", error.message);
+    process.exitCode = 1;
+  });

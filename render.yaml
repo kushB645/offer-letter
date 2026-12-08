@@ -1,0 +1,51 @@
+services:
+  - type: pserv
+    name: offer-letter-mysql
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    dockerfilePath: ./deploy/mysql.Dockerfile
+    dockerContext: .
+    disk:
+      name: mysql-data
+      mountPath: /var/lib/mysql
+      sizeGB: 10
+    envVars:
+      - key: MYSQL_DATABASE
+        value: offer_letters
+      - key: MYSQL_USER
+        value: offer_letters
+      - key: MYSQL_PASSWORD
+        generateValue: true
+      - key: MYSQL_ROOT_PASSWORD
+        generateValue: true
+
+  - type: web
+    name: offer-letter-studio
+    runtime: docker
+    region: singapore
+    plan: 1c-2g
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DB_HOST
+        fromService:
+          name: offer-letter-mysql
+          type: pserv
+          property: host
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_USER
+        value: offer_letters
+      - key: DB_PASSWORD
+        fromService:
+          name: offer-letter-mysql
+          type: pserv
+          envVarKey: MYSQL_PASSWORD
+      - key: DB_NAME
+        value: offer_letters
+      - key: PDF_WORKERS
+        value: "2"
+      - key: PDF_BATCH_SIZE
+        value: "30"

@@ -1,0 +1,56 @@
+[
+  {
+    "name": "The Capital Box",
+    "slug": "the-capital-box",
+    "template": "TCB Offer Letter (1).docx",
+    "enabledFields": ["job_role", "joining_date", "package_range", "probation_months", "probation_salary_range"]
+  },
+  {
+    "name": "Grow Well IMF",
+    "slug": "grow-well-imf",
+    "template": "Grow_Well_IMF_Offer_Letter.docx",
+    "enabledFields": ["job_role", "joining_date", "package_range", "probation_months"]
+  },
+  {
+    "name": "Bridge Group Solutions",
+    "slug": "bridge-group-solutions",
+    "template": "BGS Offer Letter.docx",
+    "enabledFields": ["job_role", "joining_date", "probation_salary_range"]
+  },
+  {
+    "name": "Easy Naukri 4U",
+    "slug": "easy-naukri-4u",
+    "template": "Esn4u.docx",
+    "enabledFields": ["job_role", "joining_date", "package_range", "probation_months"]
+  },
+  {
+    "name": "Internboot",
+    "slug": "internboot",
+    "template": "Internboot LOI (3).docx",
+    "enabledFields": ["job_role", "joining_date", "package_range", "probation_months", "probation_salary_range"]
+  },
+  {
+    "name": "Vajrasec Technologies",
+    "slug": "vajrasec-technologies",
+    "template": "TCB Offer Letter.docx",
+    "enabledFields": ["job_role", "probation_salary_range"]
+  },
+  {
+    "name": "Nikunj Associates",
+    "slug": "nikunj-associates",
+    "template": "Nikunj Associates Offer Letter.docx",
+    "enabledFields": ["job_role", "joining_date", "package_range"]
+  },
+  {
+    "name": "Energize Express LLP",
+    "slug": "energize-express",
+    "template": "Energize Express.docx",
+    "enabledFields": ["job_role", "joining_date", "package_range", "probation_months", "probation_salary_range"]
+  },
+  {
+    "name": "Homeosphere",
+    "slug": "homeosphere",
+    "template": "Homeosphere_LOI.docx",
+    "enabledFields": ["job_role", "joining_date", "package_range", "probation_months"]
+  }
+]

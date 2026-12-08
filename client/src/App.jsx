@@ -1,0 +1,535 @@
+import { useEffect, useMemo, useState } from "react";
+
+const fieldNames = {
+  job_role: "Job role",
+  joining_date: "Joining date",
+  package_range: "Full-time salary range",
+  probation_months: "Probation period",
+  probation_salary_range: "Probation salary / stipend"
+};
+
+const packageRanges = [{ value: "4-7", label: "₹4–7 LPA" }];
+
+const probationSalaries = ["10000", "12000", "12500", "15000"];
+
+const commonJobRoles = [
+  "Sales Executive",
+  "Business Development Executive",
+  "Customer Support Executive",
+  "HR Executive",
+  "HR Recruiter",
+  "Marketing Executive",
+  "Operations Executive",
+  "Relationship Manager",
+  "Telecaller",
+  "Back Office Executive",
+  "Accountant",
+  "Data Analyst",
+  "Software Developer",
+  "Intern"
+];
+
+function safeName(value) {
+  return String(value || "").trim().replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "");
+}
+
+function today() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+}
+
+async function readApiJson(response, fallback) {
+  const body = await response.text();
+  let data = null;
+  if (body) {
+    try { data = JSON.parse(body); } catch { /* A proxy error may return plain text or HTML. */ }
+  }
+  if (!response.ok) throw new Error(data?.error || `${fallback} (HTTP ${response.status}).`);
+  if (data === null) throw new Error(`${fallback} The local API returned an empty response.`);
+  return data;
+}
+
+function Brand() {
+  return (
+    <a className="brand" href="/" aria-label="Letter Studio home">
+      <span className="brand-mark"><i /><i /></span>
+      <span>Letter Studio</span>
+    </a>
+  );
+}
+
+export default function App() {
+  const [loaded, setLoaded] = useState(false);
+  const [companies, setCompanies] = useState([]);
+  const [companySlug, setCompanySlug] = useState("");
+  const [jobRole, setJobRole] = useState("");
+  const [newRole, setNewRole] = useState("");
+  const [showRoleForm, setShowRoleForm] = useState(false);
+  const [mode, setMode] = useState("single");
+  const [candidateName, setCandidateName] = useState("");
+  const [clientName, setClientName] = useState("");
+  const [excelFile, setExcelFile] = useState(null);
+  const [packageRange, setPackageRange] = useState("");
+  const [packageCustom, setPackageCustom] = useState("");
+  const [probationMonths, setProbationMonths] = useState("");
+  const [probationSalary, setProbationSalary] = useState("");
+  const [probationSalaryCustom, setProbationSalaryCustom] = useState("");
+  const [joiningDate, setJoiningDate] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(null);
+
+  const company = useMemo(() => companies.find((item) => item.slug === companySlug), [companies, companySlug]);
+  const enabled = new Set(company?.enabledFields || []);
+  const companyRoles = (company?.roles || []).filter((role) =>
+    !commonJobRoles.some((commonRole) => commonRole.toLowerCase() === role.toLowerCase())
+  );
+
+  async function loadCompanies() {
+    const response = await fetch("/api/companies");
+    const data = await readApiJson(response, "Could not load company templates");
+    setCompanies(data);
+    setLoaded(true);
+  }
+
+  useEffect(() => {
+    loadCompanies().catch((err) => {
+      setError(err.message || "Could not load company templates.");
+      setLoaded(true);
+    });
+  }, []);
+
+  async function chooseCompany(slug) {
+    setCompanySlug(slug);
+    setJobRole("");
+    setShowRoleForm(false);
+    setNewRole("");
+    setPackageRange("");
+    setPackageCustom("");
+    setProbationMonths("");
+    setProbationSalary("");
+    setProbationSalaryCustom("");
+    setJoiningDate("");
+    setError("");
+    if (!slug) return;
+    try {
+      const response = await fetch("/api/companies", { credentials: "same-origin" });
+      const data = await readApiJson(response, "Could not load company roles");
+      setCompanies(data);
+    } catch {
+      setError("Could not load this company's roles.");
+    }
+  }
+
+  async function addRole() {
+    if (!company || !newRole.trim()) return;
+    setError("");
+    const role = newRole.trim();
+    const existingRole = [...commonJobRoles, ...(company.roles || [])].find(
+      (item) => item.toLowerCase() === role.toLowerCase()
+    );
+    if (existingRole) {
+      setJobRole(existingRole);
+      setNewRole("");
+      setShowRoleForm(false);
+      return;
+    }
+    try {
+      const response = await fetch("/api/roles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ companySlug: company.slug, title: role })
+      });
+      const data = await readApiJson(response, "Could not save this role");
+      setCompanies((items) => items.map((item) => item.slug === company.slug ? { ...item, roles: data.roles } : item));
+      setJobRole(role);
+      setNewRole("");
+      setShowRoleForm(false);
+      setNotice("Job role saved for " + company.name + ".");
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function generate(event) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    if (!company) return setError("Choose a company first.");
+    if (!jobRole.trim()) return setError("Choose or add a job role.");
+    if (mode === "single" && (!candidateName.trim() || !clientName.trim())) {
+      return setError("Enter both candidate and client names.");
+    }
+    if (mode === "excel" && !excelFile) return setError("Choose an .xlsx file.");
+
+    const payload = new FormData();
+    payload.set("companySlug", company.slug);
+    payload.set("jobRole", jobRole.trim());
+    payload.set("mode", mode);
+    payload.set("candidateName", candidateName.trim());
+    payload.set("clientName", clientName.trim());
+    payload.set("joiningDate", joiningDate);
+    payload.set("packageRange", packageCustom.trim() || (packageRange === "custom" ? "" : packageRange));
+    payload.set("probationMonths", probationMonths);
+    payload.set("probationSalary", probationSalaryCustom.trim() || (probationSalary === "custom" ? "" : probationSalary));
+    if (mode === "excel" && excelFile) payload.set("candidateExcel", excelFile);
+
+    const batchId = crypto.randomUUID();
+    payload.set("batchId", batchId);
+    setBusy(true);
+    setProgress({ phase: "preparing", completed: 0, total: 0 });
+    let polling = true;
+    const progressTimer = window.setInterval(async () => {
+      try {
+        const response = await fetch("/api/progress/" + batchId);
+        if (response.ok) {
+          const current = await response.json();
+          if (polling) setProgress(current);
+        }
+      } catch { /* The generate request will report any server failure. */ }
+    }, 1000);
+    try {
+      const response = await fetch("/api/generate", {
+        method: "POST",
+        body: payload,
+        credentials: "same-origin"
+      });
+      if (!response.ok) await readApiJson(response, "Could not generate the letters");
+      const blob = await response.blob();
+      const disposition = response.headers.get("content-disposition") || "";
+      const match = disposition.match(/filename="?([^"]+)"?/i);
+      const filename = match?.[1] || "offer-letters.zip";
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice("ZIP downloaded: " + filename);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      polling = false;
+      window.clearInterval(progressTimer);
+      setProgress(null);
+      setBusy(false);
+    }
+  }
+
+  if (!loaded) {
+    return <main className="loading-screen"><span className="loading-dot" />Loading Letter Studio</main>;
+  }
+
+  const displayFields = [
+    ["job_role", "Job role"],
+    ["package_range", "Full-time salary range"],
+    ["probation_months", "Probation period"],
+    ["probation_salary_range", "Probation salary / stipend"],
+    ["joining_date", "Joining date"]
+  ];
+
+  return (
+    <div className="app-shell">
+      <aside className="rail">
+        <Brand />
+        <div className="rail-rule" />
+        <p className="rail-label">Workspace</p>
+        <a className="rail-link active" href="#"><span className="rail-icon">＋</span><span>Generate letters</span></a>
+        <div className="rail-bottom">
+          <span className="secure-dot" />
+          <div><strong>Local workspace</strong><small>Candidate data stays local</small></div>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <div className="crumb">Offer operations <span>/</span> New batch</div>
+        </header>
+        <div className="page-content">
+          <section className="page-heading">
+            <div>
+              <p className="eyebrow">Offer letter generator</p>
+              <h1>Make the right letter<br />for every candidate.</h1>
+              <p className="intro">Choose the company’s own template, set the role and terms, then create one PDF per candidate.</p>
+            </div>
+            <div className="heading-note">
+              <span className="note-glyph">↳</span>
+              <p>One company.<br />One matching format.</p>
+            </div>
+          </section>
+
+          {error && <div className="error-banner" role="alert">{error}</div>}
+          {notice && <div className="notice-banner" role="status">{notice}</div>}
+
+          {companies.length === 0 ? (
+            <section className="empty-state">
+              <h2>No company templates found</h2>
+              <p>Check the company profile list and the files in media/company_templates.</p>
+            </section>
+          ) : (
+            <form className="workspace-grid" onSubmit={generate}>
+              <div className="form-column">
+                <section className="form-section">
+                  <div className="section-heading">
+                    <div><p className="section-kicker">Offer setup</p><h2>Company and role</h2></div>
+                    <span className="section-mark">A</span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="company">Company name</label>
+                    <select id="company" value={companySlug} onChange={(event) => chooseCompany(event.target.value)} required>
+                      <option value="">Choose a company</option>
+                      {companies.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
+                    </select>
+                    <small className="field-note">The selected company loads its own offer-letter template.</small>
+                  </div>
+                  <div className="field">
+                    <div className="label-line">
+                      <label htmlFor="job-role">Job role</label>
+                      <button className="inline-action" type="button" disabled={!company} onClick={() => setShowRoleForm((value) => !value)}>＋ Add job role</button>
+                    </div>
+                    <select
+                      id="job-role"
+                      value={jobRole}
+                      onChange={(event) => setJobRole(event.target.value)}
+                      required
+                      disabled={!company}
+                    >
+                      <option value="">{company ? "Choose a job role" : "Choose a company first"}</option>
+                      <optgroup label="Common roles">
+                        {commonJobRoles.map((role) => <option key={role} value={role}>{role}</option>)}
+                      </optgroup>
+                      {companyRoles.length > 0 && (
+                        <optgroup label={company.name + " roles"}>
+                          {companyRoles.map((role) => <option key={role} value={role}>{role}</option>)}
+                        </optgroup>
+                      )}
+                    </select>
+                    {company && (
+                      <small className="field-note">Use a common role or add a new role for this company.</small>
+                    )}
+                    {showRoleForm && (
+                      <div className="add-role-row">
+                        <input value={newRole} onChange={(event) => setNewRole(event.target.value)} placeholder="New role name" aria-label="New job role name" />
+                        <button className="button button-small" type="button" onClick={addRole}>Save role</button>
+                        <button className="quiet-button" type="button" onClick={() => setShowRoleForm(false)}>Cancel</button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="template-line">
+                    <span className="template-icon">DOCX</span>
+                    <div>
+                      <strong>{company ? company.template : "Select a company to load its template"}</strong>
+                      <small>{company ? company.name : "Company-specific layout"}</small>
+                    </div>
+                    <span className={company ? "template-state ready" : "template-state"}>{company ? "Linked" : "Waiting"}</span>
+                  </div>
+                </section>
+
+                <section className="form-section">
+                  <div className="section-heading">
+                    <div><p className="section-kicker">Terms</p><h2>Compensation and joining</h2></div>
+                    <span className="section-mark">B</span>
+                  </div>
+                  {!company && <p className="helper-banner">Choose a company to see the fields supported by its letter.</p>}
+                  {company && (
+                    <>
+                      <div className="field">
+                        <label htmlFor="package-range">Full-time salary range <span className="unit">LPA</span></label>
+                        <div className="choice-row">
+                          <select
+                            id="package-range"
+                            value={packageRange}
+                            onChange={(event) => {
+                              setPackageRange(event.target.value);
+                              if (event.target.value !== "custom") setPackageCustom("");
+                            }}
+                            required={enabled.has("package_range") && !packageCustom.trim()}
+                          >
+                            <option value="">Choose a salary range</option>
+                            {packageRanges.map((range) => <option key={range.value} value={range.value}>{range.label}</option>)}
+                            <option value="custom">Custom entry</option>
+                          </select>
+                          <input
+                            type="text"
+                            aria-label="Custom full-time salary range in LPA"
+                            placeholder="Or enter a custom range"
+                            value={packageCustom}
+                            onChange={(event) => {
+                              setPackageCustom(event.target.value);
+                              setPackageRange(event.target.value ? "custom" : "");
+                            }}
+                            required={enabled.has("package_range") && packageRange === "custom" && !packageCustom.trim()}
+                          />
+                        </div>
+                        {enabled.has("package_range")
+                          ? <small className="field-note">Preset: ₹4–7 LPA. Use the box beside it for another range.</small>
+                          : <small className="field-note unsupported">This company’s template does not currently have a full-time salary placeholder.</small>}
+                      </div>
+
+                      <div className="field field-spaced">
+                        <label htmlFor="probation-months">Probation period</label>
+                        <div className="suffix-input">
+                          <input
+                            id="probation-months"
+                            type="number"
+                            min="1"
+                            max="36"
+                            value={probationMonths}
+                            onChange={(event) => setProbationMonths(event.target.value)}
+                            placeholder="Enter months, e.g. 3"
+                            required={enabled.has("probation_months")}
+                          />
+                          <span>months</span>
+                        </div>
+                        {!enabled.has("probation_months") && (
+                          <small className="field-note unsupported">This company’s template does not currently have a probation-period placeholder.</small>
+                        )}
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="probation-salary">Probation salary / stipend <span className="unit">₹ per month</span></label>
+                        <div className="choice-row">
+                          <select
+                            id="probation-salary"
+                            value={probationSalary}
+                            onChange={(event) => {
+                              setProbationSalary(event.target.value);
+                              if (event.target.value !== "custom") setProbationSalaryCustom("");
+                            }}
+                            required={enabled.has("probation_salary_range") && !probationSalaryCustom.trim()}
+                          >
+                            <option value="">Choose an amount</option>
+                            {probationSalaries.map((amount) => (
+                              <option key={amount} value={amount}>₹{Number(amount).toLocaleString("en-IN")}</option>
+                            ))}
+                            <option value="custom">Custom entry</option>
+                          </select>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            aria-label="Custom probation salary per month in rupees"
+                            placeholder="Or enter a custom amount"
+                            value={probationSalaryCustom}
+                            onChange={(event) => {
+                              setProbationSalaryCustom(event.target.value);
+                              setProbationSalary(event.target.value ? "custom" : "");
+                            }}
+                            required={enabled.has("probation_salary_range") && probationSalary === "custom" && !probationSalaryCustom.trim()}
+                          />
+                        </div>
+                        {!enabled.has("probation_salary_range") && (
+                          <small className="field-note unsupported">This company’s template does not currently have a probation-salary placeholder.</small>
+                        )}
+                      </div>
+                      {enabled.has("joining_date") && (
+                        <div className="field field-spaced">
+                          <label htmlFor="joining-date">Joining date</label>
+                          <input id="joining-date" type="date" value={joiningDate} onChange={(event) => setJoiningDate(event.target.value)} />
+                        </div>
+                      )}
+                      <p className="section-footnote">The form shows terms used by this company’s template.</p>
+                    </>
+                  )}
+                </section>
+
+                <section className="form-section candidate-section">
+                  <div className="section-heading">
+                    <div><p className="section-kicker">Candidates</p><h2>Who is receiving a letter?</h2></div>
+                    <span className="section-mark">C</span>
+                  </div>
+                  <div className="mode-switch" role="tablist" aria-label="Candidate entry method">
+                    <button type="button" className={mode === "single" ? "mode-option selected" : "mode-option"} onClick={() => setMode("single")} role="tab" aria-selected={mode === "single"}>One candidate</button>
+                    <button type="button" className={mode === "excel" ? "mode-option selected" : "mode-option"} onClick={() => setMode("excel")} role="tab" aria-selected={mode === "excel"}>Excel batch</button>
+                  </div>
+                  {mode === "single" ? (
+                    <div className="candidate-fields">
+                      <div className="field">
+                        <label htmlFor="candidate-name">Candidate name</label>
+                        <input id="candidate-name" value={candidateName} onChange={(event) => setCandidateName(event.target.value)} placeholder="Enter the name for the offer letter" required />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="client-name">Client name</label>
+                        <input id="client-name" value={clientName} onChange={(event) => setClientName(event.target.value)} placeholder="Client or placement partner" required />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="candidate-fields">
+                      <label className="upload-zone" htmlFor="candidate-excel">
+                        <span className="upload-symbol">↑</span>
+                        <span><strong>{excelFile ? excelFile.name : "Choose an Excel file"}</strong><small>.xlsx with Candidate_Name and Client_Name columns</small></span>
+                        <input id="candidate-excel" type="file" accept=".xlsx" onChange={(event) => setExcelFile(event.target.files?.[0] || null)} required />
+                      </label>
+                      <p className="upload-hint">Each row creates one offer letter. Keep one client name in the batch.</p>
+                    </div>
+                  )}
+                </section>
+
+                <div className="submit-row">
+                  <div className="submit-note"><span className="secure-dot" />Review the company format and terms before generating.</div>
+                  <button className="button button-primary generate-button" type="submit" disabled={busy || !company}>
+                    {busy ? "Preparing PDFs…" : "Generate PDFs and ZIP"} <span>↗</span>
+                  </button>
+                </div>
+                {busy && (
+                  <div className="generation-status" role="status">
+                    {progress?.phase === "converting"
+                      ? `Converting PDFs: ${progress.completed} of ${progress.total}`
+                      : progress?.phase === "archiving"
+                        ? "Packing PDFs into ZIP…"
+                        : progress?.total
+                          ? `Preparing letters: ${progress.completed} of ${progress.total}`
+                          : "Preparing candidate letters…"}
+                    {progress?.phase === "converting" && progress.total > 0 && (
+                      <div className="progress-track" aria-hidden="true">
+                        <span style={{ width: `${Math.min(100, Math.round((progress.completed / progress.total) * 100))}%` }} />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <aside className="summary-column">
+                <section className="summary-panel">
+                  <div className="summary-top">
+                    <div><p className="section-kicker">Template check</p><h2>{company?.name || "No company selected"}</h2></div>
+                    <span className="paper-stack"><i /><i /><i /></span>
+                  </div>
+                  <p className="summary-copy">
+                    {company ? "This profile is linked to its own Word template. Fields below are configured for that letter." : "Choose a company to see which details its letter can use."}
+                  </p>
+                  <div className="coverage-list">
+                    {company ? (
+                      <>
+                        <div className="coverage-title">Fields in this template</div>
+                        {displayFields.map(([key, label]) => (
+                          <div className="coverage-row" key={key}>
+                            <span className={enabled.has(key) ? "coverage-check on" : "coverage-check"}>{enabled.has(key) ? "✓" : "—"}</span>
+                            <span>{label}</span>
+                          </div>
+                        ))}
+                      </>
+                    ) : <div className="coverage-empty">Template fields will appear here.</div>}
+                  </div>
+                  <div className="summary-rule" />
+                  <div className="output-preview">
+                    <p className="section-kicker">Your download</p>
+                    <div className="output-row"><span>PDFs</span><strong>One per candidate</strong></div>
+                    <div className="output-row"><span>ZIP name</span><strong>{company ? safeName(company.name) : "Company"}-{safeName(clientName || "Client")}-{today()}.zip</strong></div>
+                  </div>
+                </section>
+                <div className="privacy-note">
+                  <span className="lock-mark">⌑</span>
+                  <p><strong>Candidate details are sensitive.</strong><br />Use this workspace on a trusted device.</p>
+                </div>
+              </aside>
+            </form>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
