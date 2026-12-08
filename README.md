@@ -45,22 +45,23 @@ Never share or commit the real .env file. The project ignores it; share .env.exa
 
 ## Deploy on Render
 
-This project includes a Render Blueprint (`render.yaml`) and Dockerfiles for the app and MySQL. The Blueprint creates:
+This project includes a Render Blueprint (`render.yaml`) and a Dockerfile for the app. The Blueprint creates:
 
 - A Node.js web service with the React app and LibreOffice PDF conversion.
-- A private MySQL 8.0 service with a persistent 10 GB disk.
-- Automatically generated MySQL passwords wired to the app over Render's private network.
+- A secure TLS connection to an external MySQL database such as Aiven.
+- Prompts for database environment values rather than storing credentials in the repository.
 
 To deploy it:
 
 1. Put this project in a GitHub repository. Do not upload `.env` or `node_modules`; `.gitignore` excludes them.
 2. In Render, choose **New → Blueprint**, connect the GitHub repository, and select `render.yaml`.
-3. Review the two services and their Singapore region, then apply the Blueprint. Render builds and starts MySQL and the app. The app waits and retries while MySQL starts.
-4. Open the `offer-letter-studio` web service URL and try a one-candidate Excel file first. New commits to the connected branch deploy automatically.
+3. Enter the Aiven host, port, username, password, database name, and CA certificate content when Render requests the `DB_*` values. Use Aiven's SSL CA certificate for `DB_SSL_CA`.
+4. Review the app service and Singapore region, then apply the Blueprint. Render builds and starts the web app.
+5. Open the `offer-letter-studio` web service URL and try a one-candidate Excel file first. New commits to the connected branch deploy automatically.
 
-The Blueprint uses a 1 CPU / 2 GB app service for document conversion and a 0.5 CPU / 512 MB MySQL service. At the currently published rates, that is approximately **US$34.50 per month**: $25 for the app, $7 for MySQL, and $2.50 for the 10 GB disk, before any additional usage or taxes. Render bills paid services while they are running. See [Render pricing](https://render.com/pricing) and [Render MySQL hosting](https://render.com/hosting/mysql) for current prices.
+The Blueprint uses a 1 CPU / 2 GB app service for document conversion. At the currently published rate, that is **US$25 per month**, before any additional usage or taxes. Your Aiven MySQL charges are separate. See [Render pricing](https://render.com/pricing) for current prices.
 
-Generated ZIPs are temporary and downloaded in the request. The MySQL disk persists job roles. Because the app has no login screen, anyone who gets the public Render URL can generate letters and add job roles. The local `.env` file is not used by the Blueprint; Render generates the database passwords and passes them to the app as runtime environment variables.
+Generated ZIPs are temporary and downloaded in the request. Job roles are stored in the connected Aiven database. Because the app has no login screen, anyone who gets the public Render URL can generate letters and add job roles. Keep `.env` and the Aiven password out of GitHub; Render stores runtime environment values separately.
 
 ## Excel format
 

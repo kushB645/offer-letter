@@ -1,7 +1,11 @@
 import mysql from "mysql2/promise";
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+const sslCa = process.env.DB_SSL_CA ||
+  (process.env.DB_SSL_CA_PATH ? readFileSync(process.env.DB_SSL_CA_PATH, "utf8") : undefined);
 
 const pool = mysql.createPool({
   host: process.env.DB_HOST || "127.0.0.1",
@@ -12,6 +16,7 @@ const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: 10,
   charset: "utf8mb4",
+  ...(sslCa ? { ssl: { ca: sslCa, rejectUnauthorized: true } } : {}),
   // This instance is bound to 127.0.0.1 for local development.
   allowPublicKeyRetrieval: process.env.DB_HOST === "127.0.0.1"
 });
