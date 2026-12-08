@@ -111,7 +111,7 @@ const companyTemplateUpload = multer({
 });
 const candidateExcelUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 12 }
+  limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 32, parts: 33 }
 });
 
 app.get("/api/companies", async (_req, res, next) => {
