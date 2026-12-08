@@ -30,7 +30,6 @@ The nine supplied company profiles are seeded from server/data/company-profiles.
 4. In .env, replace the example values:
 
    - DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME: MySQL connection details.
-   - ADMIN_API_KEY: a private random key of at least 32 characters; required only to add a company or save a company-specific role. It is not a sign-in for generating letters.
    - PORT: backend port; 4000 is the local default.
    - LIBREOFFICE_PATH: full path to soffice.exe if LibreOffice is installed but not on PATH. It may be left as-is when using the Word fallback on Windows.
 
@@ -40,7 +39,7 @@ The nine supplied company profiles are seeded from server/data/company-profiles.
 
 6. Open http://127.0.0.1:5173. The app opens directly without a login screen.
 
-The letter-generation UI has no login screen. Company and role changes require the admin key in the request; the key is held only in page memory and is never saved in local storage.
+The app has no login screen. Company and role changes are public and rate-limited, so anyone with the service URL can add them.
 
 Never share or commit the real .env file. The project ignores it; share .env.example instead.
 
@@ -56,13 +55,13 @@ To deploy it:
 
 1. Put this project in a GitHub repository. Do not upload `.env` or `node_modules`; `.gitignore` excludes them.
 2. In Render, choose **New → Blueprint**, connect the GitHub repository, and select `render.yaml`.
-3. Enter the Aiven host, port, username, password, database name, and CA certificate content when Render requests the `DB_*` values. Use Aiven's SSL CA certificate for `DB_SSL_CA`. Set `ADMIN_API_KEY` to a private random value at least 32 characters long.
+3. Enter the Aiven host, port, username, password, database name, and CA certificate content when Render requests the `DB_*` values. Use Aiven's SSL CA certificate for `DB_SSL_CA`.
 4. Review the app service and Singapore region, then apply the Blueprint. Render builds and starts the web app.
 5. Open the `offer-letter-studio` web service URL and try a one-candidate Excel file first. New commits to the connected branch deploy automatically.
 
 The Blueprint uses Render's **Free** web service. It has a 512 MB RAM limit and can sleep when idle. PDF conversion uses one LibreOffice process at a time, converting up to 30 documents per process to reduce repeated startup overhead. Your Aiven MySQL charges are separate. See [Render's free service limits](https://render.com/docs/free).
 
-Generated ZIPs are temporary and downloaded in the request. Company and role mutations are rate-limited and require `ADMIN_API_KEY`. Letter generation remains publicly reachable because the app has no login screen; anyone with its URL can submit generation requests, subject to per-IP rate limits and a 30-candidate cap. Keep `.env`, the admin key, and the Aiven password out of GitHub.
+Generated ZIPs are temporary and downloaded in the request. Company and role changes and letter generation are all publicly reachable and rate-limited per IP. Anyone with the URL can add company profiles or roles, or generate letters. Keep `.env` and the Aiven password out of GitHub.
 
 ## Excel format
 

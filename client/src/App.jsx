@@ -67,7 +67,6 @@ export default function App() {
   const [companySlug, setCompanySlug] = useState("");
   const [jobRole, setJobRole] = useState("");
   const [newRole, setNewRole] = useState("");
-  const [adminKey, setAdminKey] = useState("");
   const [showRoleForm, setShowRoleForm] = useState(false);
   const [showCompanyForm, setShowCompanyForm] = useState(false);
   const [newCompanyName, setNewCompanyName] = useState("");
@@ -77,6 +76,7 @@ export default function App() {
   const [candidateName, setCandidateName] = useState("");
   const [clientName, setClientName] = useState("");
   const [excelFile, setExcelFile] = useState(null);
+  const [excelDragActive, setExcelDragActive] = useState(false);
   const [packageRange, setPackageRange] = useState("");
   const [packageCustom, setPackageCustom] = useState("");
   const [probationMonths, setProbationMonths] = useState("");
@@ -102,6 +102,31 @@ export default function App() {
     const data = await readApiJson(response, "Could not load company templates");
     setCompanies(data);
     setLoaded(true);
+  }
+
+  function chooseExcelFile(file, input = null) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".xlsx")) {
+      if (input) input.value = "";
+      setExcelFile(null);
+      setError("Choose an .xlsx Excel workbook.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      if (input) input.value = "";
+      setExcelFile(null);
+      setError("The Excel file must be 2 MB or smaller.");
+      return;
+    }
+    setExcelFile(file);
+    setError("");
+    setNotice("");
+  }
+
+  function dropExcelFile(event) {
+    event.preventDefault();
+    setExcelDragActive(false);
+    chooseExcelFile(event.dataTransfer.files?.[0] || null);
   }
 
   useEffect(() => {
@@ -153,7 +178,7 @@ export default function App() {
       const response = await fetch("/api/roles", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-Admin-Key": adminKey },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ companySlug: company.slug, title: role })
       });
       const data = await readApiJson(response, "Could not save this role");
@@ -182,8 +207,7 @@ export default function App() {
       const response = await fetch("/api/companies", {
         method: "POST",
         body: payload,
-        credentials: "same-origin",
-        headers: { "X-Admin-Key": adminKey }
+        credentials: "same-origin"
       });
       const data = await readApiJson(response, "Could not add this company");
       const addedCompany = data.company;
@@ -323,20 +347,9 @@ export default function App() {
             aria-describedby="company-template-hint"
           />
         </div>
-        <div className="field">
-          <label htmlFor="admin-key-company">Admin key</label>
-          <input
-            id="admin-key-company"
-            type="password"
-            value={adminKey}
-            onChange={(event) => setAdminKey(event.target.value)}
-            autoComplete="off"
-            placeholder="Key configured in Render"
-          />
-        </div>
       </div>
       <p className="company-template-hint" id="company-template-hint">
-        This key only protects company/role changes; it is not a sign-in. DOCX must contain <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>. Optional placeholders include <code>[Work_location]</code>, <code>[Employment_type]</code>, <code>[Date_of_joining]</code>, <code>[Package]</code>, and <code>[Stipend]</code>.
+        DOCX must contain <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>. Optional placeholders include <code>[Work_location]</code>, <code>[Employment_type]</code>, <code>[Date_of_joining]</code>, <code>[Package]</code>, and <code>[Stipend]</code>.
       </p>
       <button className="button button-small" type="button" disabled={savingCompany} onClick={addCompany}>
         {savingCompany ? "Saving template…" : "Save company and template"}
@@ -433,7 +446,6 @@ export default function App() {
                     {showRoleForm && (
                       <div className="add-role-row">
                         <input value={newRole} onChange={(event) => setNewRole(event.target.value)} placeholder="New role name" aria-label="New job role name" />
-                        <input type="password" value={adminKey} onChange={(event) => setAdminKey(event.target.value)} placeholder="Admin key" aria-label="Admin key for saving a job role" autoComplete="off" />
                         <button className="button button-small" type="button" onClick={addRole}>Save role</button>
                         <button className="quiet-button" type="button" onClick={() => setShowRoleForm(false)}>Cancel</button>
                       </div>
@@ -629,10 +641,19 @@ export default function App() {
                     </div>
                   ) : (
                     <div className="candidate-fields">
-                      <label className="upload-zone" htmlFor="candidate-excel">
+                      <label
+                        className={excelDragActive ? "upload-zone is-dragging" : "upload-zone"}
+                        htmlFor="candidate-excel"
+                        onDragEnter={(event) => { event.preventDefault(); setExcelDragActive(true); }}
+                        onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setExcelDragActive(true); }}
+                        onDragLeave={(event) => {
+                          if (!event.currentTarget.contains(event.relatedTarget)) setExcelDragActive(false);
+                        }}
+                        onDrop={dropExcelFile}
+                      >
                         <span className="upload-symbol">↑</span>
-                        <span><strong>{excelFile ? excelFile.name : "Choose an Excel file"}</strong><small>.xlsx with Candidate_Name and Client_Name columns · no candidate-count cap · up to 2 MB</small></span>
-                        <input id="candidate-excel" type="file" accept=".xlsx" onChange={(event) => setExcelFile(event.target.files?.[0] || null)} required />
+                        <span><strong>{excelFile ? excelFile.name : "Drop your Excel file here or choose one"}</strong><small>.xlsx with Candidate_Name and Client_Name columns · no candidate-count cap · up to 2 MB</small></span>
+                        <input id="candidate-excel" type="file" accept=".xlsx" onChange={(event) => chooseExcelFile(event.target.files?.[0] || null, event.target)} required />
                       </label>
                       <p className="upload-hint">Each row creates one offer letter. Keep one client name in the batch.</p>
                     </div>

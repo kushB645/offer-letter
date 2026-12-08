@@ -3,7 +3,7 @@ import express from "express";
 import multer from "multer";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { generateOfferZip, readCandidateWorkbook } from "./generator.js";
 import { prepareOfferTemplate } from "./documents.js";
@@ -74,21 +74,6 @@ function reserveGenerationRequest(_req, res, next) {
   return next();
 }
 
-function requireAdminKey(req, res, next) {
-  const configuredKey = process.env.ADMIN_API_KEY || "";
-  if (!configuredKey && process.env.NODE_ENV !== "production") return next();
-  if (configuredKey.length < 32) {
-    return res.status(503).json({ error: "Company and role changes are locked. Set a 32-character ADMIN_API_KEY in the server environment." });
-  }
-  const suppliedKey = String(req.get("x-admin-key") || "");
-  const expected = Buffer.from(configuredKey);
-  const supplied = Buffer.from(suppliedKey);
-  if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
-    return res.status(401).json({ error: "Admin key is missing or incorrect. Enter the key configured in the server environment." });
-  }
-  return next();
-}
-
 async function withGenerationSlot(task) {
   const previous = generationQueue;
   let release;
@@ -141,7 +126,7 @@ app.get("/api/companies", async (_req, res, next) => {
   }
 });
 
-app.post("/api/companies", rateLimit({ windowMs: 60 * 60 * 1000, maxRequests: 10 }), requireAdminKey, companyTemplateUpload.single("companyTemplate"), async (req, res, next) => {
+app.post("/api/companies", rateLimit({ windowMs: 60 * 60 * 1000, maxRequests: 10 }), companyTemplateUpload.single("companyTemplate"), async (req, res, next) => {
   try {
     const name = String(req.body.companyName || "").trim();
     if (!name || name.length > 180) {
@@ -190,7 +175,7 @@ app.post("/api/companies", rateLimit({ windowMs: 60 * 60 * 1000, maxRequests: 10
   }
 });
 
-app.post("/api/roles", rateLimit({ windowMs: 60 * 60 * 1000, maxRequests: 30 }), requireAdminKey, async (req, res, next) => {
+app.post("/api/roles", rateLimit({ windowMs: 60 * 60 * 1000, maxRequests: 30 }), async (req, res, next) => {
   try {
     const { companySlug, title } = req.body || {};
     const role = String(title || "").trim();
