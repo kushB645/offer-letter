@@ -67,6 +67,7 @@ export default function App() {
   const [companySlug, setCompanySlug] = useState("");
   const [jobRole, setJobRole] = useState("");
   const [newRole, setNewRole] = useState("");
+  const [adminKey, setAdminKey] = useState("");
   const [showRoleForm, setShowRoleForm] = useState(false);
   const [showCompanyForm, setShowCompanyForm] = useState(false);
   const [newCompanyName, setNewCompanyName] = useState("");
@@ -151,8 +152,8 @@ export default function App() {
     try {
       const response = await fetch("/api/roles", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Admin-Key": adminKey },
         body: JSON.stringify({ companySlug: company.slug, title: role })
       });
       const data = await readApiJson(response, "Could not save this role");
@@ -181,7 +182,8 @@ export default function App() {
       const response = await fetch("/api/companies", {
         method: "POST",
         body: payload,
-        credentials: "same-origin"
+        credentials: "same-origin",
+        headers: { "X-Admin-Key": adminKey }
       });
       const data = await readApiJson(response, "Could not add this company");
       const addedCompany = data.company;
@@ -321,9 +323,20 @@ export default function App() {
             aria-describedby="company-template-hint"
           />
         </div>
+        <div className="field">
+          <label htmlFor="admin-key-company">Admin key</label>
+          <input
+            id="admin-key-company"
+            type="password"
+            value={adminKey}
+            onChange={(event) => setAdminKey(event.target.value)}
+            autoComplete="off"
+            placeholder="Key configured in Render"
+          />
+        </div>
       </div>
       <p className="company-template-hint" id="company-template-hint">
-        DOCX must contain <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>. Optional placeholders include <code>[Work_location]</code>, <code>[Employment_type]</code>, <code>[Date_of_joining]</code>, <code>[Package]</code>, and <code>[Stipend]</code>.
+        This key only protects company/role changes; it is not a sign-in. DOCX must contain <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>. Optional placeholders include <code>[Work_location]</code>, <code>[Employment_type]</code>, <code>[Date_of_joining]</code>, <code>[Package]</code>, and <code>[Stipend]</code>.
       </p>
       <button className="button button-small" type="button" disabled={savingCompany} onClick={addCompany}>
         {savingCompany ? "Saving template…" : "Save company and template"}
@@ -333,6 +346,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="rail">
         <Brand />
         <div className="rail-rule" />
@@ -344,7 +358,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="main-area">
+      <main className="main-area" id="main-content">
         <header className="topbar">
           <div className="crumb">Offer operations <span>/</span> New batch</div>
         </header>
@@ -419,6 +433,7 @@ export default function App() {
                     {showRoleForm && (
                       <div className="add-role-row">
                         <input value={newRole} onChange={(event) => setNewRole(event.target.value)} placeholder="New role name" aria-label="New job role name" />
+                        <input type="password" value={adminKey} onChange={(event) => setAdminKey(event.target.value)} placeholder="Admin key" aria-label="Admin key for saving a job role" autoComplete="off" />
                         <button className="button button-small" type="button" onClick={addRole}>Save role</button>
                         <button className="quiet-button" type="button" onClick={() => setShowRoleForm(false)}>Cancel</button>
                       </div>
@@ -538,6 +553,7 @@ export default function App() {
                           value={workLocation}
                           onChange={(event) => setWorkLocation(event.target.value)}
                           required={enabled.has("work_location")}
+                          disabled={!enabled.has("work_location")}
                         >
                           <option value="">Choose a work location</option>
                           {workLocations.map((location) => <option key={location} value={location}>{location}</option>)}
@@ -557,6 +573,7 @@ export default function App() {
                               if (event.target.value !== "custom") setEmploymentTypeCustom("");
                             }}
                             required={enabled.has("employment_type") && !employmentTypeCustom.trim()}
+                            disabled={!enabled.has("employment_type")}
                           >
                             <option value="">Choose employment type</option>
                             {employmentTypes.map((type) => <option key={type} value={type}>{type}</option>)}
@@ -572,6 +589,7 @@ export default function App() {
                               setEmploymentType(event.target.value ? "custom" : "");
                             }}
                             required={enabled.has("employment_type") && employmentType === "custom" && !employmentTypeCustom.trim()}
+                            disabled={!enabled.has("employment_type")}
                           />
                         </div>
                         {!enabled.has("employment_type") && (
@@ -594,9 +612,9 @@ export default function App() {
                     <div><p className="section-kicker">Candidates</p><h2>Who is receiving a letter?</h2></div>
                     <span className="section-mark">C</span>
                   </div>
-                  <div className="mode-switch" role="tablist" aria-label="Candidate entry method">
-                    <button type="button" className={mode === "single" ? "mode-option selected" : "mode-option"} onClick={() => setMode("single")} role="tab" aria-selected={mode === "single"}>One candidate</button>
-                    <button type="button" className={mode === "excel" ? "mode-option selected" : "mode-option"} onClick={() => setMode("excel")} role="tab" aria-selected={mode === "excel"}>Excel batch</button>
+                  <div className="mode-switch" role="group" aria-label="Candidate entry method">
+                    <button type="button" className={mode === "single" ? "mode-option selected" : "mode-option"} onClick={() => setMode("single")} aria-pressed={mode === "single"}>One candidate</button>
+                    <button type="button" className={mode === "excel" ? "mode-option selected" : "mode-option"} onClick={() => setMode("excel")} aria-pressed={mode === "excel"}>Excel batch</button>
                   </div>
                   {mode === "single" ? (
                     <div className="candidate-fields">
@@ -613,7 +631,7 @@ export default function App() {
                     <div className="candidate-fields">
                       <label className="upload-zone" htmlFor="candidate-excel">
                         <span className="upload-symbol">↑</span>
-                        <span><strong>{excelFile ? excelFile.name : "Choose an Excel file"}</strong><small>.xlsx with Candidate_Name and Client_Name columns</small></span>
+                        <span><strong>{excelFile ? excelFile.name : "Choose an Excel file"}</strong><small>.xlsx with Candidate_Name and Client_Name columns · up to 30 candidates / 2 MB</small></span>
                         <input id="candidate-excel" type="file" accept=".xlsx" onChange={(event) => setExcelFile(event.target.files?.[0] || null)} required />
                       </label>
                       <p className="upload-hint">Each row creates one offer letter. Keep one client name in the batch.</p>
@@ -633,6 +651,8 @@ export default function App() {
                       ? `Converting PDFs: ${progress.completed} of ${progress.total}`
                       : progress?.phase === "archiving"
                         ? "Packing PDFs into ZIP…"
+                      : progress?.phase === "queued"
+                        ? "Waiting for another batch to finish…"
                         : progress?.total
                           ? `Preparing letters: ${progress.completed} of ${progress.total}`
                           : "Preparing candidate letters…"}

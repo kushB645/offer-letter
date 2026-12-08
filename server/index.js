@@ -3,7 +3,7 @@ import express from "express";
 import multer from "multer";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { generateOfferZip, readCandidateWorkbook } from "./generator.js";
 import { prepareOfferTemplate } from "./documents.js";
@@ -23,6 +23,83 @@ const app = express();
 const port = Number(process.env.PORT || 4000);
 const host = process.env.HOST || (process.env.RENDER ? "0.0.0.0" : "127.0.0.1");
 const progressById = new Map();
+const rateLimitEntries = new Map();
+let generationQueue = Promise.resolve();
+let generationRequests = 0;
+
+app.set("trust proxy", 1);
+
+function rateLimit({ windowMs, maxRequests }) {
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = req.ip + ":" + req.path;
+    let entry = rateLimitEntries.get(key);
+    if (!entry || entry.expiresAt <= now) {
+      entry = { count: 0, expiresAt: now + windowMs };
+      rateLimitEntries.set(key, entry);
+    }
+    entry.count += 1;
+    if (rateLimitEntries.size > 5000) {
+      for (const [entryKey, value] of rateLimitEntries) {
+        if (value.expiresAt <= now) rateLimitEntries.delete(entryKey);
+      }
+    }
+    if (entry.count > maxRequests) {
+      res.setHeader("Retry-After", String(Math.max(1, Math.ceil((entry.expiresAt - now) / 1000))));
+      return res.status(429).json({ error: "Too many requests. Wait briefly, then try again." });
+    }
+    return next();
+  };
+}
+
+const rateLimitCleanup = setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of rateLimitEntries) {
+    if (entry.expiresAt <= now) rateLimitEntries.delete(key);
+  }
+}, 60 * 1000);
+rateLimitCleanup.unref();
+
+function reserveGenerationRequest(_req, res, next) {
+  if (generationRequests >= 2) {
+    return res.status(429).json({ error: "The letter generator is busy. Wait for the current batch to finish, then try again." });
+  }
+  generationRequests += 1;
+  let released = false;
+  res.locals.releaseGenerationRequest = () => {
+    if (released) return;
+    released = true;
+    generationRequests -= 1;
+  };
+  return next();
+}
+
+function requireAdminKey(req, res, next) {
+  const configuredKey = process.env.ADMIN_API_KEY || "";
+  if (!configuredKey && process.env.NODE_ENV !== "production") return next();
+  if (configuredKey.length < 32) {
+    return res.status(503).json({ error: "Company and role changes are locked. Set a 32-character ADMIN_API_KEY in the server environment." });
+  }
+  const suppliedKey = String(req.get("x-admin-key") || "");
+  const expected = Buffer.from(configuredKey);
+  const supplied = Buffer.from(suppliedKey);
+  if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
+    return res.status(401).json({ error: "Admin key is missing or incorrect. Enter the key configured in the server environment." });
+  }
+  return next();
+}
+
+async function withGenerationSlot(task) {
+  const previous = generationQueue;
+  let release;
+  generationQueue = new Promise((resolve) => { release = resolve; });
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+  }
+}
 
 function companySlugForName(name) {
   const slug = name.normalize("NFKD")
@@ -41,11 +118,15 @@ function expireProgress(batchId) {
   timer.unref();
 }
 
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "64kb" }));
 app.get("/health", (_req, res) => res.status(200).send("ok"));
-const upload = multer({
+const companyTemplateUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024, files: 1 }
+  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 2 }
+});
+const candidateExcelUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 12 }
 });
 
 app.get("/api/companies", async (_req, res, next) => {
@@ -60,7 +141,7 @@ app.get("/api/companies", async (_req, res, next) => {
   }
 });
 
-app.post("/api/companies", upload.single("companyTemplate"), async (req, res, next) => {
+app.post("/api/companies", rateLimit({ windowMs: 60 * 60 * 1000, maxRequests: 10 }), requireAdminKey, companyTemplateUpload.single("companyTemplate"), async (req, res, next) => {
   try {
     const name = String(req.body.companyName || "").trim();
     if (!name || name.length > 180) {
@@ -109,7 +190,7 @@ app.post("/api/companies", upload.single("companyTemplate"), async (req, res, ne
   }
 });
 
-app.post("/api/roles", async (req, res, next) => {
+app.post("/api/roles", rateLimit({ windowMs: 60 * 60 * 1000, maxRequests: 30 }), requireAdminKey, async (req, res, next) => {
   try {
     const { companySlug, title } = req.body || {};
     const role = String(title || "").trim();
@@ -130,7 +211,7 @@ app.get("/api/progress/:batchId", (req, res) => {
   return res.json(progress);
 });
 
-app.post("/api/generate", upload.single("candidateExcel"), async (req, res, next) => {
+app.post("/api/generate", rateLimit({ windowMs: 10 * 60 * 1000, maxRequests: 8 }), reserveGenerationRequest, candidateExcelUpload.single("candidateExcel"), async (req, res, next) => {
   try {
     const batchId = /^[0-9a-f-]{36}$/i.test(String(req.body.batchId || "")) ? req.body.batchId : "";
     const trackProgress = (progress) => {
@@ -191,10 +272,13 @@ app.post("/api/generate", upload.single("candidateExcel"), async (req, res, next
     }
 
     trackProgress({ phase: "preparing", completed: 0, total: candidates.length });
+    trackProgress({ phase: "queued", completed: 0, total: candidates.length });
     let result;
     try {
-      const templateBuffer = await getCompanyTemplateBuffer(profile.slug);
-      result = await generateOfferZip({ projectRoot, profile, templateBuffer, candidates, values, onProgress: trackProgress });
+      result = await withGenerationSlot(async () => {
+        const templateBuffer = await getCompanyTemplateBuffer(profile.slug);
+        return generateOfferZip({ projectRoot, profile, templateBuffer, candidates, values, onProgress: trackProgress });
+      });
     } catch (error) {
       trackProgress({ phase: "failed", completed: 0, total: candidates.length });
       expireProgress(batchId);
@@ -208,10 +292,13 @@ app.post("/api/generate", upload.single("candidateExcel"), async (req, res, next
     });
   } catch (error) {
     next(error);
+  } finally {
+    res.locals.releaseGenerationRequest?.();
   }
 });
 
-app.use((error, _req, res, _next) => {
+app.use((error, req, res, _next) => {
+  res.locals.releaseGenerationRequest?.();
   console.error(error);
   if (res.headersSent) return;
   const status = error instanceof multer.MulterError ? 400 : 500;

@@ -24,6 +24,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   outline: 3px solid #e1a540;
   outline-offset: 2px;
 }
+.skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 9px 12px; color: #fff; background: var(--sea-dark); transform: translateY(-160%); }
+.skip-link:focus { transform: translateY(0); }
 
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 236px minmax(0, 1fr); }
 .rail { background: var(--sea-dark); color: #f3f7f5; padding: 27px 18px 20px; display: flex; flex-direction: column; }

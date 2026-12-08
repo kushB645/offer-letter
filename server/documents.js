@@ -95,6 +95,11 @@ function normalizeXml(xml, coverage) {
 
 export function normalizeTemplateBuffer(buffer) {
   const zip = new PizZip(buffer);
+  const archiveFiles = Object.values(zip.files).filter((file) => !file.dir);
+  const expandedSize = archiveFiles.reduce((total, file) => total + Number(file._data?.uncompressedSize || 0), 0);
+  if (archiveFiles.length > 200 || !Number.isFinite(expandedSize) || expandedSize > 20 * 1024 * 1024) {
+    throw new Error("Word template is too complex or expands beyond the 20 MB safety limit.");
+  }
   const coverage = new Set();
   const xmlFiles = zip.file(/^word\/(document|header\d*|footer\d*)\.xml$/);
   for (const file of xmlFiles) zip.file(file.name, normalizeXml(file.asText(), coverage));

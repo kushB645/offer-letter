@@ -6,13 +6,13 @@ Starter web app for generating company-specific offer letters from the nine supp
 
 - React: company, role, compensation, joining-date, and candidate-entry form.
 - Node.js with Express: local APIs for role saving, Excel validation, document generation, and downloads.
-- MySQL with mysql2: stores job roles against their company profile.
-- ExcelJS: reads the first worksheet and checks candidate and client name columns.
+- MySQL with mysql2: stores company profiles, uploaded company DOCX templates, and job roles.
+- PizZip and xmldom: read the first worksheet from a bounded `.xlsx` archive without ExcelJS's older nested ZIP dependencies.
 - Docxtemplater and PizZip: fills Word placeholders while keeping the supplied DOCX layout.
 - LibreOffice: converts the filled DOCX file to PDF without opening a desktop window; on Windows, installed Microsoft Word is used as a fallback.
 - Archiver: creates the final ZIP from the generated PDFs.
 
-The initial company-to-template mapping lives in server/data/company-profiles.json and is loaded into MySQL at startup. The supplied DOCX files are in media/company_templates. The job-role dropdown includes common roles; roles added for a company are stored in MySQL.
+The nine supplied company profiles are seeded from server/data/company-profiles.json and their DOCX files live in media/company_templates. Companies added in the UI and their DOCX templates are stored in MySQL. Common roles are built into the dropdown; company-specific roles are stored in MySQL.
 
 ## Setup on Windows
 
@@ -30,6 +30,7 @@ The initial company-to-template mapping lives in server/data/company-profiles.js
 4. In .env, replace the example values:
 
    - DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME: MySQL connection details.
+   - ADMIN_API_KEY: a private random key of at least 32 characters; required only to add a company or save a company-specific role. It is not a sign-in for generating letters.
    - PORT: backend port; 4000 is the local default.
    - LIBREOFFICE_PATH: full path to soffice.exe if LibreOffice is installed but not on PATH. It may be left as-is when using the Word fallback on Windows.
 
@@ -39,7 +40,7 @@ The initial company-to-template mapping lives in server/data/company-profiles.js
 
 6. Open http://127.0.0.1:5173. The app opens directly without a login screen.
 
-The no-login version is intended for trusted users. In local development the UI and API bind to 127.0.0.1; the Render deployment binds publicly and has no login screen.
+The letter-generation UI has no login screen. Company and role changes require the admin key in the request; the key is held only in page memory and is never saved in local storage.
 
 Never share or commit the real .env file. The project ignores it; share .env.example instead.
 
@@ -55,13 +56,13 @@ To deploy it:
 
 1. Put this project in a GitHub repository. Do not upload `.env` or `node_modules`; `.gitignore` excludes them.
 2. In Render, choose **New → Blueprint**, connect the GitHub repository, and select `render.yaml`.
-3. Enter the Aiven host, port, username, password, database name, and CA certificate content when Render requests the `DB_*` values. Use Aiven's SSL CA certificate for `DB_SSL_CA`.
+3. Enter the Aiven host, port, username, password, database name, and CA certificate content when Render requests the `DB_*` values. Use Aiven's SSL CA certificate for `DB_SSL_CA`. Set `ADMIN_API_KEY` to a private random value at least 32 characters long.
 4. Review the app service and Singapore region, then apply the Blueprint. Render builds and starts the web app.
 5. Open the `offer-letter-studio` web service URL and try a one-candidate Excel file first. New commits to the connected branch deploy automatically.
 
-The Blueprint uses a 1 CPU / 2 GB app service for document conversion. At the currently published rate, that is **US$25 per month**, before any additional usage or taxes. Your Aiven MySQL charges are separate. See [Render pricing](https://render.com/pricing) for current prices.
+The Blueprint uses Render's **Free** web service. It has a 512 MB RAM limit and can sleep when idle. PDF conversion is queued and runs one document at a time to reduce peak RAM; generation will take longer. Your Aiven MySQL charges are separate. See [Render's free service limits](https://render.com/docs/free).
 
-Generated ZIPs are temporary and downloaded in the request. Job roles are stored in the connected Aiven database. Because the app has no login screen, anyone who gets the public Render URL can generate letters and add job roles. Keep `.env` and the Aiven password out of GitHub; Render stores runtime environment values separately.
+Generated ZIPs are temporary and downloaded in the request. Company and role mutations are rate-limited and require `ADMIN_API_KEY`. Letter generation remains publicly reachable because the app has no login screen; anyone with its URL can submit generation requests, subject to per-IP rate limits and a 30-candidate cap. Keep `.env`, the admin key, and the Aiven password out of GitHub.
 
 ## Excel format
 
@@ -70,7 +71,7 @@ The first worksheet needs these headers (spaces and underscores are both accepte
 - Candidate_Name or Candidate
 - Client_Name or Client
 
-Each row creates one candidate letter. Keep one client name per upload because the ZIP filename includes one client. The current upload limit is 500 candidates and 10 MB.
+Each row creates one candidate letter. Keep one client name per upload because the ZIP filename includes one client. The upload limit is 30 candidates and 2 MB; split larger batches into separate files. Workbooks with more than 5 MB of uncompressed archive data or more than 100 entries are rejected.
 
 ## Company profiles and templates
 
@@ -86,6 +87,8 @@ The app maps these existing placeholders automatically:
 | [Date_of_joining] | Joining date |
 | [Package] | Entered package range |
 | [Stipend] | Entered monthly salary or stipend range |
+| [Work_location] | Selected work arrangement |
+| [Employment_type] | Selected employment type |
 
 It also converts existing probation-duration text and monthly stipend amounts to dynamic fields when they appear in a probation or stipend paragraph. The app checks that each enabled form field exists in the selected company's template before producing the ZIP. If the check fails, add the standard placeholder to that DOCX and replace that company's file in media/company_templates.
 
@@ -97,8 +100,10 @@ Supported standard placeholders are:
     {package_range}
     {probation_months}
     {probation_salary_range}
+    {work_location}
+    {employment_type}
 
-The visible compensation fields are configured per company in server/data/company-profiles.json because the supplied templates do not all use the same terms. For example, the Vajrasec document uses a stipend and does not contain a joining-date field. Edit this file and add the matching DOCX to media/company_templates to register another company profile; restart the server to sync the mapping into MySQL.
+Visible fields are detected from each DOCX's placeholders. The nine supplied templates do not currently contain `[Work_location]` or `[Employment_type]`; those inputs are disabled for them until their Word documents are updated. Newly added templates can use these placeholders directly. The supplied templates also differ in their salary and probation terms, so each company only shows fields its letter supports.
 
 ## Output names
 

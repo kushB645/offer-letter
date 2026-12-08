@@ -1,5 +1,4 @@
-import archiver from "archiver";
-import ExcelJS from "exceljs";
+import { ZipArchive } from "archiver";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +6,8 @@ import { createWriteStream } from "node:fs";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { DOMParser } from "@xmldom/xmldom";
+import PizZip from "pizzip";
 import { prepareOfferTemplate, renderOfferDocx } from "./documents.js";
 
 const execFileAsync = promisify(execFile);
@@ -51,32 +52,89 @@ function filePiece(value) {
     .slice(0, 80) || "file";
 }
 
-function cellText(value) {
-  if (value == null) return "";
-  if (value instanceof Date) return new Intl.DateTimeFormat("en-IN").format(value);
-  if (typeof value === "object") {
-    if (Array.isArray(value.richText)) return value.richText.map((part) => part.text || "").join("");
-    if (value.text) return String(value.text);
-    if (value.result != null) return String(value.result);
-  }
-  return String(value).trim();
-}
-
 function normalizeHeader(value) {
   return String(value || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
 }
 
+function xmlTextNodes(parent, tagName) {
+  const nodes = parent.getElementsByTagName(tagName);
+  return Array.from({ length: nodes.length }, (_, index) => nodes.item(index).textContent || "");
+}
+
+function columnNumber(cellReference) {
+  const letters = String(cellReference || "").match(/[A-Z]+/i)?.[0]?.toUpperCase();
+  if (!letters) return 0;
+  let number = 0;
+  for (const letter of letters) number = number * 26 + letter.charCodeAt(0) - 64;
+  return number;
+}
+
+function parseXml(zip, filePath) {
+  const file = zip.file(filePath);
+  if (!file || file.dir) throw new Error("Workbook is missing " + filePath + ".");
+  return new DOMParser({ errorHandler: { warning() {}, error() {}, fatalError() {} } })
+    .parseFromString(file.asText(), "application/xml");
+}
+
 export async function readCandidateWorkbook(buffer) {
-  const workbook = new ExcelJS.Workbook();
+  let zip;
   try {
-    await workbook.xlsx.load(buffer);
+    zip = new PizZip(buffer);
   } catch {
     throw new Error("Excel file could not be opened. Save it as .xlsx and upload again.");
   }
-  const worksheet = workbook.worksheets[0];
-  if (!worksheet) throw new Error("Excel workbook has no worksheet.");
+
+  const archiveFiles = Object.values(zip.files).filter((file) => !file.dir);
+  const expandedSize = archiveFiles.reduce((total, file) => total + Number(file._data?.uncompressedSize || 0), 0);
+  if (archiveFiles.length > 100 || !Number.isFinite(expandedSize) || expandedSize > 5 * 1024 * 1024) {
+    throw new Error("Excel workbook is too complex or expands beyond the 5 MB safety limit. Keep the upload under 30 candidates and remove embedded media.");
+  }
+
+  let workbookXml;
+  let relationshipsXml;
+  try {
+    workbookXml = parseXml(zip, "xl/workbook.xml");
+    relationshipsXml = parseXml(zip, "xl/_rels/workbook.xml.rels");
+  } catch {
+    throw new Error("Excel file could not be opened. Save it as .xlsx and upload again.");
+  }
+  const sheets = workbookXml.getElementsByTagName("sheet");
+  if (!sheets.length) throw new Error("Excel workbook has no worksheet.");
+  const firstRelationshipId = sheets.item(0).getAttribute("r:id");
+  const relationships = relationshipsXml.getElementsByTagName("Relationship");
+  let firstSheetPath = "";
+  for (let index = 0; index < relationships.length; index += 1) {
+    const relationship = relationships.item(index);
+    if (relationship.getAttribute("Id") !== firstRelationshipId) continue;
+    const target = relationship.getAttribute("Target").replace(/\\/g, "/");
+    firstSheetPath = target.startsWith("/") ? target.slice(1) : path.posix.join("xl", target);
+    break;
+  }
+  if (!firstSheetPath.startsWith("xl/worksheets/") || firstSheetPath.includes("../")) {
+    throw new Error("Excel workbook has an invalid first worksheet reference.");
+  }
+
+  const worksheet = parseXml(zip, firstSheetPath);
+  const sharedStringsFile = zip.file("xl/sharedStrings.xml");
+  const sharedStrings = [];
+  if (sharedStringsFile) {
+    const sharedStringItems = parseXml(zip, "xl/sharedStrings.xml").getElementsByTagName("si");
+    for (let index = 0; index < sharedStringItems.length; index += 1) {
+      sharedStrings.push(xmlTextNodes(sharedStringItems.item(index), "t").join(""));
+    }
+  }
+  const rows = worksheet.getElementsByTagName("row");
+  if (!rows.length) throw new Error("Excel workbook has no worksheet.");
+
   const headers = new Map();
-  worksheet.getRow(1).eachCell((cell, column) => headers.set(normalizeHeader(cellText(cell.value)), column));
+  const firstRowCells = rows.item(0).getElementsByTagName("c");
+  for (let index = 0; index < firstRowCells.length; index += 1) {
+    const cell = firstRowCells.item(index);
+    const cellValue = cell.getElementsByTagName("v").item(0)?.textContent || "";
+    const value = cell.getAttribute("t") === "s" ? sharedStrings[Number(cellValue)] || "" :
+      cell.getAttribute("t") === "inlineStr" ? xmlTextNodes(cell, "t").join("") : cellValue;
+    headers.set(normalizeHeader(value), columnNumber(cell.getAttribute("r")));
+  }
   const candidateColumn = headers.get("candidate_name") || headers.get("candidate");
   const clientColumn = headers.get("client_name") || headers.get("client");
   if (!candidateColumn || !clientColumn) {
@@ -84,21 +142,31 @@ export async function readCandidateWorkbook(buffer) {
   }
 
   const candidates = [];
-  worksheet.eachRow((row, rowNumber) => {
-    if (rowNumber === 1) return;
-    const candidateName = cellText(row.getCell(candidateColumn).value);
-    const clientName = cellText(row.getCell(clientColumn).value);
-    if (!candidateName && !clientName) return;
+  for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows.item(rowIndex);
+    const cells = row.getElementsByTagName("c");
+    const values = new Map();
+    for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
+      const cell = cells.item(cellIndex);
+      const column = columnNumber(cell.getAttribute("r"));
+      const rawValue = cell.getElementsByTagName("v").item(0)?.textContent || "";
+      const value = cell.getAttribute("t") === "s" ? sharedStrings[Number(rawValue)] || "" :
+        cell.getAttribute("t") === "inlineStr" ? xmlTextNodes(cell, "t").join("") : rawValue;
+      values.set(column, String(value).trim());
+    }
+    const candidateName = values.get(candidateColumn) || "";
+    const clientName = values.get(clientColumn) || "";
+    if (!candidateName && !clientName) continue;
     if (!candidateName || !clientName) {
-      throw new Error("Row " + rowNumber + ": both Candidate_Name and Client_Name are required.");
+      throw new Error("Row " + row.getAttribute("r") + ": both Candidate_Name and Client_Name are required.");
     }
     candidates.push({ candidateName, clientName });
-  });
+    if (candidates.length > 30) throw new Error("A single upload can contain up to 30 candidates. Split the Excel file into batches of 30.");
+  }
   if (!candidates.length) throw new Error("No candidate rows were found below the header.");
   if (new Set(candidates.map((candidate) => candidate.clientName)).size > 1) {
     throw new Error("Use one Client_Name per Excel upload so the ZIP gets one clear client name.");
   }
-  if (candidates.length > 500) throw new Error("A single upload can contain up to 500 candidates.");
   return candidates;
 }
 
@@ -117,7 +185,7 @@ function dateForLetter(value) {
 function createZip(files, outputPath) {
   return new Promise((resolve, reject) => {
     const output = createWriteStream(outputPath);
-    const archive = archiver("zip", { zlib: { level: 8 } });
+    const archive = new ZipArchive({ zlib: { level: 0 } });
     output.on("close", resolve);
     output.on("error", reject);
     archive.on("error", reject);
@@ -172,8 +240,8 @@ async function convertPdfBatch(docxPaths, outputDir) {
 }
 
 async function convertToPdfs(docxPaths, outputDir) {
-  const batchSize = Math.min(100, Math.max(1, Number.parseInt(process.env.PDF_BATCH_SIZE || "30", 10) || 30));
-  const workers = Math.min(3, Math.max(1, Number.parseInt(process.env.PDF_WORKERS || "3", 10) || 3));
+  const batchSize = Math.min(1, Math.max(1, Number.parseInt(process.env.PDF_BATCH_SIZE || "1", 10) || 1));
+  const workers = Math.min(1, Math.max(1, Number.parseInt(process.env.PDF_WORKERS || "1", 10) || 1));
   const batches = [];
   for (let start = 0; start < docxPaths.length; start += batchSize) {
     batches.push(docxPaths.slice(start, start + batchSize));
@@ -259,6 +327,7 @@ export async function generateOfferZip({ projectRoot, profile, templateBuffer: s
       conversionActive = false;
       clearInterval(progressTimer);
     }
+    await Promise.all(docxPaths.map((docxPath) => fs.rm(docxPath, { force: true })));
     for (let index = 0; index < outputFiles.length; index += 1) {
       await fs.access(outputFiles[index].path).catch(() => {
         throw new Error("The PDF converter did not create the PDF for " + candidates[index].candidateName + ".");

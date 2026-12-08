@@ -15,10 +15,9 @@
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.8.10",
-    "archiver": "^7.0.1",
+    "archiver": "^8.0.0",
     "docxtemplater": "^3.71.0",
     "dotenv": "^16.4.7",
-    "exceljs": "^4.4.0",
     "express": "^5.1.0",
     "multer": "^2.0.2",
     "mysql2": "^3.14.3",
@@ -30,5 +29,8 @@
     "@vitejs/plugin-react": "^4.7.0",
     "concurrently": "^9.2.1",
     "vite": "^6.3.5"
+  },
+  "overrides": {
+    "readdir-glob": "4.0.0"
   }
 }
