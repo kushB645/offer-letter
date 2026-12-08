@@ -5,12 +5,15 @@ const fieldNames = {
   joining_date: "Joining date",
   package_range: "Full-time salary range",
   probation_months: "Probation period",
-  probation_salary_range: "Probation salary / stipend"
+  probation_salary_range: "Probation salary / stipend",
+  work_location: "Work location",
+  employment_type: "Employment type"
 };
 
 const packageRanges = [{ value: "4-7", label: "₹4–7 LPA" }];
 
 const probationSalaries = ["10000", "12000", "12500", "15000"];
+const employmentTypes = ["Full-time", "Part-time", "Contract", "Internship", "Temporary"];
 
 const commonJobRoles = [
   "Sales Executive",
@@ -77,6 +80,9 @@ export default function App() {
   const [probationMonths, setProbationMonths] = useState("");
   const [probationSalary, setProbationSalary] = useState("");
   const [probationSalaryCustom, setProbationSalaryCustom] = useState("");
+  const [workLocation, setWorkLocation] = useState("");
+  const [employmentType, setEmploymentType] = useState("");
+  const [employmentTypeCustom, setEmploymentTypeCustom] = useState("");
   const [joiningDate, setJoiningDate] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -113,6 +119,9 @@ export default function App() {
     setProbationMonths("");
     setProbationSalary("");
     setProbationSalaryCustom("");
+    setWorkLocation("");
+    setEmploymentType("");
+    setEmploymentTypeCustom("");
     setJoiningDate("");
     setError("");
     if (!slug) return;
@@ -183,6 +192,9 @@ export default function App() {
       setProbationMonths("");
       setProbationSalary("");
       setProbationSalaryCustom("");
+      setWorkLocation("");
+      setEmploymentType("");
+      setEmploymentTypeCustom("");
       setJoiningDate("");
       setShowRoleForm(false);
       setShowCompanyForm(false);
@@ -217,6 +229,8 @@ export default function App() {
     payload.set("packageRange", packageCustom.trim() || (packageRange === "custom" ? "" : packageRange));
     payload.set("probationMonths", probationMonths);
     payload.set("probationSalary", probationSalaryCustom.trim() || (probationSalary === "custom" ? "" : probationSalary));
+    payload.set("workLocation", workLocation.trim());
+    payload.set("employmentType", employmentTypeCustom.trim() || (employmentType === "custom" ? "" : employmentType));
     if (mode === "excel" && excelFile) payload.set("candidateExcel", excelFile);
 
     const batchId = crypto.randomUUID();
@@ -272,6 +286,8 @@ export default function App() {
     ["package_range", "Full-time salary range"],
     ["probation_months", "Probation period"],
     ["probation_salary_range", "Probation salary / stipend"],
+    ["work_location", "Work location"],
+    ["employment_type", "Employment type"],
     ["joining_date", "Joining date"]
   ];
 
@@ -306,7 +322,7 @@ export default function App() {
         </div>
       </div>
       <p className="company-template-hint" id="company-template-hint">
-        DOCX must contain <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>. Recognized optional placeholders include <code>[Date_of_joining]</code>, <code>[Package]</code>, and <code>[Stipend]</code>.
+        DOCX must contain <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>. Optional placeholders include <code>[Work_location]</code>, <code>[Employment_type]</code>, <code>[Date_of_joining]</code>, <code>[Package]</code>, and <code>[Stipend]</code>.
       </p>
       <button className="button button-small" type="button" disabled={savingCompany} onClick={addCompany}>
         {savingCompany ? "Saving template…" : "Save company and template"}
@@ -419,7 +435,7 @@ export default function App() {
 
                 <section className="form-section">
                   <div className="section-heading">
-                    <div><p className="section-kicker">Terms</p><h2>Compensation and joining</h2></div>
+                    <div><p className="section-kicker">Terms</p><h2>Terms, location and joining</h2></div>
                     <span className="section-mark">B</span>
                   </div>
                   {!company && <p className="helper-banner">Choose a company to see the fields supported by its letter.</p>}
@@ -512,6 +528,52 @@ export default function App() {
                         </div>
                         {!enabled.has("probation_salary_range") && (
                           <small className="field-note unsupported">This company’s template does not currently have a probation-salary placeholder.</small>
+                        )}
+                      </div>
+                      <div className="field">
+                        <label htmlFor="work-location">Work location</label>
+                        <input
+                          id="work-location"
+                          type="text"
+                          value={workLocation}
+                          onChange={(event) => setWorkLocation(event.target.value)}
+                          placeholder="e.g. New Delhi or Remote"
+                          required={enabled.has("work_location")}
+                        />
+                        {!enabled.has("work_location") && (
+                          <small className="field-note unsupported">This company’s template does not currently have a work-location placeholder.</small>
+                        )}
+                      </div>
+                      <div className="field">
+                        <label htmlFor="employment-type">Employment type</label>
+                        <div className="choice-row">
+                          <select
+                            id="employment-type"
+                            value={employmentType}
+                            onChange={(event) => {
+                              setEmploymentType(event.target.value);
+                              if (event.target.value !== "custom") setEmploymentTypeCustom("");
+                            }}
+                            required={enabled.has("employment_type") && !employmentTypeCustom.trim()}
+                          >
+                            <option value="">Choose employment type</option>
+                            {employmentTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+                            <option value="custom">Custom entry</option>
+                          </select>
+                          <input
+                            type="text"
+                            aria-label="Custom employment type"
+                            placeholder="Or enter a custom type"
+                            value={employmentTypeCustom}
+                            onChange={(event) => {
+                              setEmploymentTypeCustom(event.target.value);
+                              setEmploymentType(event.target.value ? "custom" : "");
+                            }}
+                            required={enabled.has("employment_type") && employmentType === "custom" && !employmentTypeCustom.trim()}
+                          />
+                        </div>
+                        {!enabled.has("employment_type") && (
+                          <small className="field-note unsupported">This company’s template does not currently have an employment-type placeholder.</small>
                         )}
                       </div>
                       {enabled.has("joining_date") && (

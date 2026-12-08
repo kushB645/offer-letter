@@ -16,7 +16,9 @@ const fieldLabels = {
   joining_date: "Joining date",
   package_range: "Package range",
   probation_months: "Probation period",
-  probation_salary_range: "Probation salary or stipend"
+  probation_salary_range: "Probation salary or stipend",
+  work_location: "Work location",
+  employment_type: "Employment type"
 };
 
 function indiaDate() {
@@ -212,7 +214,9 @@ export async function generateOfferZip({ projectRoot, profile, templateBuffer: s
         joining_date: dateForLetter(values.joiningDate),
         package_range: values.packageRange || rangeText(values.packageMin, values.packageMax),
         probation_months: values.probationMonths || "",
-        probation_salary_range: amountText(values.probationSalary) || rangeText(values.salaryMin, values.salaryMax)
+        probation_salary_range: amountText(values.probationSalary) || rangeText(values.salaryMin, values.salaryMax),
+        work_location: values.workLocation || "",
+        employment_type: values.employmentType || ""
       };
       const fields = await renderOfferDocx(preparedTemplate, docxPath, context);
       const missingFields = (profile.enabledFields || []).filter((field) => !fields.has(field));

@@ -9,12 +9,14 @@ const tokenFields = {
   "[Current_date]": "current_date",
   "[Date_of_joining]": "joining_date",
   "[Package]": "package_range",
-  "[Stipend]": "probation_salary_range"
+  "[Stipend]": "probation_salary_range",
+  "[Work_location]": "work_location",
+  "[Employment_type]": "employment_type"
 };
 
 const durationPattern = /\b(?:\d+\s*\(\s*three\s*\)\s*months|three\s*\(\s*\d+\s*\)\s*months|three\s+months|\d+\s+months|three\s+month)\b/gi;
 const amountPattern = /(₹\s*)?\d[\d,]*(?:\/-)?(?=\s*(?:per month|\/month))/gi;
-const tokenPattern = /\[(CANDIDATE_NAME|ROLE|Current_date|Date_of_joining|Package|Stipend)\]/g;
+const tokenPattern = /\[(CANDIDATE_NAME|ROLE|Current_date|Date_of_joining|Package|Stipend|Work_location|Employment_type)\]/g;
 
 function textNodes(paragraph) {
   const all = paragraph.getElementsByTagName("w:t");

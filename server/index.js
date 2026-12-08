@@ -166,6 +166,8 @@ app.post("/api/generate", upload.single("candidateExcel"), async (req, res, next
       packageMax: req.body.packageMax || "",
       probationMonths: req.body.probationMonths || "",
       probationSalary: String(req.body.probationSalary || "").trim(),
+      workLocation: String(req.body.workLocation || "").trim(),
+      employmentType: String(req.body.employmentType || "").trim(),
       salaryMin: req.body.salaryMin || "",
       salaryMax: req.body.salaryMax || ""
     };
@@ -179,6 +181,12 @@ app.post("/api/generate", upload.single("candidateExcel"), async (req, res, next
       }
       if (field === "probation_salary_range" && !values.probationSalary && (!values.salaryMin || !values.salaryMax)) {
         return res.status(400).json({ error: "Choose or enter a probation salary or stipend amount." });
+      }
+      if (field === "work_location" && !values.workLocation) {
+        return res.status(400).json({ error: "Enter the work location." });
+      }
+      if (field === "employment_type" && !values.employmentType) {
+        return res.status(400).json({ error: "Choose or enter the employment type." });
       }
     }
 
