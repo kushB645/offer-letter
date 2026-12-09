@@ -452,7 +452,7 @@ async function mergeCandidateDocxBatch(templateBuffer, docxPaths, combinedPath) 
 
 async function convertCombinedDocxBatch(docxPaths, outputFiles, templateBuffer, outputDir, onProgress) {
   const workerCount = localPdfWorkerCount(docxPaths.length);
-  const batches = splitIntoWorkers(docxPaths.map((docxPath, index) => ({ docxPath, index })), workerCount);
+  const batches = splitIntoBatches(docxPaths.map((docxPath, index) => ({ docxPath, index })), 50);
   const partsDir = path.join(outputDir, "word-batches");
   await fs.mkdir(partsDir, { recursive: true });
   let completed = 0;
@@ -510,6 +510,14 @@ function splitIntoWorkers(paths, workerCount) {
   const batchSize = Math.ceil(paths.length / workerCount);
   for (let start = 0; start < paths.length; start += batchSize) {
     batches.push(paths.slice(start, start + batchSize));
+  }
+  return batches;
+}
+
+function splitIntoBatches(items, batchSize) {
+  const batches = [];
+  for (let start = 0; start < items.length; start += batchSize) {
+    batches.push(items.slice(start, start + batchSize));
   }
   return batches;
 }
