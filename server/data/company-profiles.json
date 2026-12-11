@@ -2,7 +2,7 @@
   {
     "name": "The Capital Box",
     "slug": "the-capital-box",
-    "template": "TCB Offer Letter (1).docx",
+    "template": "Captial Box.docx",
     "enabledFields": ["job_role", "joining_date", "package_range", "probation_months", "probation_salary_range"]
   },
   {
@@ -32,7 +32,7 @@
   {
     "name": "Vajrasec Technologies",
     "slug": "vajrasec-technologies",
-    "template": "TCB Offer Letter.docx",
+    "template": "Vajrasec.docx",
     "enabledFields": ["job_role", "probation_salary_range"]
   },
   {
