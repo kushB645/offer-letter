@@ -598,8 +598,17 @@ async function convertToPdfs(docxPaths, outputDir) {
   await runBatches(batches, workerCount, (batch, workerId) => convertPdfBatch(batch, outputDir, workerId));
 }
 
-async function useCombinedWordBatch() {
+function templateRestartsPageNumbers(templateBuffer) {
+  const zip = new PizZip(templateBuffer);
+  const documentXml = zip.file("word/document.xml")?.asText() || "";
+  return /<w:pgNumType\b[^>]*\bw:start=/.test(documentXml);
+}
+
+async function useCombinedWordBatch(templateBuffer) {
   if (process.env.RENDER || process.platform !== "win32") return false;
+  // Word reports bookmark pages relative to restarted sections in some templates.
+  // Export these letters individually so batch splitting cannot drop or merge pages.
+  if (templateRestartsPageNumbers(templateBuffer)) return false;
   const libreOffice = process.env.LIBREOFFICE_PATH || "soffice";
   try {
     await execFileAsync(libreOffice, ["--version"], { timeout: 15000, windowsHide: true });
@@ -646,7 +655,7 @@ export async function generateOfferZip({ projectRoot, profile, templateBuffer: s
       reporting_to: values.reportingTo || "",
       notice_period: values.noticePeriod || ""
     };
-    const combinedWordBatch = await useCombinedWordBatch();
+    const combinedWordBatch = await useCombinedWordBatch(preparedTemplate.buffer);
     for (let index = 0; index < candidates.length; index += 1) {
       const candidate = candidates[index];
       const docxPath = path.join(tempDir, "offer-" + String(index + 1).padStart(4, "0") + ".docx");
