@@ -45,15 +45,20 @@ function rateLimit({ windowMs, maxRequests }) {
       }
     }
     if (entry.count > maxRequests) {
-      res.setHeader("Retry-After", String(Math.max(1, Math.ceil((entry.expiresAt - now) / 1000))));
-      return res.status(429).json({ error: "Too many requests. Wait briefly, then try again." });
+      const retryAfter = Math.max(1, Math.ceil((entry.expiresAt - now) / 1000));
+      res.setHeader("Retry-After", String(retryAfter));
+      const retryMinutes = Math.max(1, Math.ceil(retryAfter / 60));
+      const message = req.path === "/api/generate"
+        ? `Generation limit reached (${maxRequests} batches per ${Math.round(windowMs / 60000)} minutes). Try again in about ${retryMinutes} min. One Excel upload can include any number of candidates.`
+        : `Too many requests. Try again in about ${retryMinutes} min.`;
+      return res.status(429).json({ error: message });
     }
     return next();
   };
 }
 
 const generationRateLimit = process.env.RENDER
-  ? rateLimit({ windowMs: 10 * 60 * 1000, maxRequests: 30 })
+  ? rateLimit({ windowMs: 10 * 60 * 1000, maxRequests: 60 })
   : (_req, _res, next) => next();
 
 const rateLimitCleanup = setInterval(() => {
@@ -209,7 +214,9 @@ app.post("/api/generate", generationRateLimit, reserveGenerationRequest, candida
     const trackProgress = (progress) => {
       if (batchId) progressById.set(batchId, progress);
     };
-    const profile = await getCompany(req.body.companySlug);
+    const companySlug = String(req.body.companySlug || "").trim();
+    if (!companySlug) return res.status(400).json({ error: "Choose a company." });
+    const profile = await getCompany(companySlug);
     if (!profile) return res.status(400).json({ error: "Choose a company." });
     const jobRole = String(req.body.jobRole || "").trim();
 
