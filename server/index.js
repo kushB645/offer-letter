@@ -52,6 +52,10 @@ function rateLimit({ windowMs, maxRequests }) {
   };
 }
 
+const generationRateLimit = process.env.RENDER
+  ? rateLimit({ windowMs: 10 * 60 * 1000, maxRequests: 30 })
+  : (_req, _res, next) => next();
+
 const rateLimitCleanup = setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of rateLimitEntries) {
@@ -199,7 +203,7 @@ app.get("/api/progress/:batchId", (req, res) => {
   return res.json(progress || { phase: "uploading", completed: 0, total: 0 });
 });
 
-app.post("/api/generate", rateLimit({ windowMs: 10 * 60 * 1000, maxRequests: 8 }), reserveGenerationRequest, candidateExcelUpload.single("candidateExcel"), async (req, res, next) => {
+app.post("/api/generate", generationRateLimit, reserveGenerationRequest, candidateExcelUpload.single("candidateExcel"), async (req, res, next) => {
   try {
     const batchId = /^[0-9a-f-]{36}$/i.test(String(req.body.batchId || "")) ? req.body.batchId : "";
     const trackProgress = (progress) => {
