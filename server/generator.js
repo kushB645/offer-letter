@@ -280,7 +280,10 @@ function localPdfWorkerCount(taskCount) {
   if (Number.isFinite(configuredWorkers) && configuredWorkers > 0) {
     return Math.max(1, Math.min(taskCount, 4, os.cpus().length, configuredWorkers));
   }
-  const memoryWorkers = os.freemem() >= 768 * 1024 * 1024 ? 2 : 1;
+  // Two Word conversion workers materially improve local bulk generation on
+  // machines with 512 MB or more currently free, while keeping a single
+  // worker as the safe fallback under heavier memory pressure.
+  const memoryWorkers = os.freemem() >= 512 * 1024 * 1024 ? 2 : 1;
   return Math.max(1, Math.min(taskCount, 2, os.cpus().length, memoryWorkers));
 }
 
