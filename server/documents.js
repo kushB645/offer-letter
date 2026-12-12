@@ -18,6 +18,7 @@ const tokenFields = new Map([
   ["in words", "package_in_words"],
   ["stipend", "probation_salary_range"],
   ["work location", "work_location"],
+  ["location", "work_location"],
   ["bangalore / client site / hybrid", "work_location"],
   ["employment type", "employment_type"],
   ["department", "department"],

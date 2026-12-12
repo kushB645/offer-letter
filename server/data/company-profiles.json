@@ -2,8 +2,8 @@
   {
     "name": "The Capital Box",
     "slug": "the-capital-box",
-    "template": "Captial Box.docx",
-    "enabledFields": ["job_role", "joining_date", "package_range", "probation_months", "probation_salary_range"]
+    "template": "Capital Box.docx",
+    "enabledFields": ["job_role", "joining_date", "package_range", "probation_months", "probation_salary_range", "work_location"]
   },
   {
     "name": "Grow Well IMF",
@@ -15,7 +15,7 @@
     "name": "Bridge Group Solutions",
     "slug": "bridge-group-solutions",
     "template": "BGS Offer Letter.docx",
-    "enabledFields": ["job_role", "joining_date", "probation_salary_range"]
+    "enabledFields": ["job_role", "joining_date", "package_range", "probation_months", "probation_salary_range", "work_location"]
   },
   {
     "name": "Easy Naukri 4U",
