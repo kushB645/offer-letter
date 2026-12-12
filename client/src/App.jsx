@@ -73,8 +73,11 @@ export default function App() {
   const [newRole, setNewRole] = useState("");
   const [showRoleForm, setShowRoleForm] = useState(false);
   const [showCompanyForm, setShowCompanyForm] = useState(false);
+  const [companyFormMode, setCompanyFormMode] = useState("add");
   const [newCompanyName, setNewCompanyName] = useState("");
   const [newCompanyTemplate, setNewCompanyTemplate] = useState(null);
+  const [templateCompanySlug, setTemplateCompanySlug] = useState("");
+  const [replacementTemplate, setReplacementTemplate] = useState(null);
   const [savingCompany, setSavingCompany] = useState(false);
   const [mode, setMode] = useState("single");
   const [candidateName, setCandidateName] = useState("");
@@ -251,6 +254,53 @@ export default function App() {
     }
   }
 
+  async function replaceCompanyTemplate() {
+    const selectedSlug = templateCompanySlug || companySlug || companies[0]?.slug || "";
+    const target = companies.find((item) => item.slug === selectedSlug);
+    if (!target) return setError("Choose an existing company.");
+    if (!replacementTemplate) return setError("Choose the replacement .docx template.");
+
+    const payload = new FormData();
+    payload.set("companyTemplate", replacementTemplate);
+    setError("");
+    setNotice("");
+    setSavingCompany(true);
+    try {
+      const response = await fetch(`/api/companies/${encodeURIComponent(target.slug)}/template`, {
+        method: "PUT",
+        body: payload,
+        credentials: "same-origin"
+      });
+      const data = await readApiJson(response, "Could not update this company template");
+      const updatedCompany = data.company;
+      setCompanies((items) => items.map((item) => item.slug === updatedCompany.slug ? updatedCompany : item));
+      setCompanySlug(updatedCompany.slug);
+      setJobRole("");
+      setPackageRange("");
+      setPackageCustom("");
+      setPackageInWords("");
+      setProbationMonths("");
+      setProbationSalary("");
+      setProbationSalaryCustom("");
+      setWorkLocation("");
+      setEmploymentType("");
+      setEmploymentTypeCustom("");
+      setJoiningDate("");
+      setDepartment("");
+      setReportingTo("");
+      setNoticePeriod("");
+      setNewRole("");
+      setShowRoleForm(false);
+      setShowCompanyForm(false);
+      setReplacementTemplate(null);
+      setNotice(updatedCompany.name + "’s existing Word format was replaced and its detected fields were refreshed.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingCompany(false);
+    }
+  }
+
   async function generate(event) {
     event.preventDefault();
     setError("");
@@ -343,41 +393,79 @@ export default function App() {
   ];
 
   const companyForm = showCompanyForm && (
-    <div className="company-add-panel" role="region" aria-label="Add company and offer template">
+    <div className="company-add-panel" role="region" aria-label="Manage company offer templates">
       <div className="company-add-heading">
-        <div><strong>Add a company</strong><small>The company and Word template will be saved in MySQL.</small></div>
+        <div><strong>Company templates</strong><small>Add a company or replace an existing company’s Word format.</small></div>
         <button className="quiet-button" type="button" onClick={() => setShowCompanyForm(false)}>Cancel</button>
       </div>
-      <div className="company-add-grid">
-        <div className="field">
-          <label htmlFor="new-company-name">Company name</label>
-          <input
-            id="new-company-name"
-            value={newCompanyName}
-            onChange={(event) => setNewCompanyName(event.target.value)}
-            maxLength={180}
-            placeholder="Enter company name"
-            autoComplete="organization"
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="new-company-template">Offer-letter template</label>
-          <input
-            id="new-company-template"
-            key={newCompanyTemplate?.name || "empty-template"}
-            type="file"
-            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            onChange={(event) => setNewCompanyTemplate(event.target.files?.[0] || null)}
-            aria-describedby="company-template-hint"
-          />
-        </div>
+      <div className="company-mode-tabs" role="group" aria-label="Company template action">
+        <button className={companyFormMode === "add" ? "company-mode-tab active" : "company-mode-tab"} type="button" aria-pressed={companyFormMode === "add"} onClick={() => setCompanyFormMode("add")}>Add a company</button>
+        <button className={companyFormMode === "update" ? "company-mode-tab active" : "company-mode-tab"} type="button" disabled={!companies.length} aria-pressed={companyFormMode === "update"} onClick={() => setCompanyFormMode("update")}>Update existing format</button>
       </div>
-      <p className="company-template-hint" id="company-template-hint">
-        DOCX must contain a candidate-name placeholder and a job-role placeholder. It accepts standard tags such as <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>, plus labels such as <code>[Candidate Full Name]</code> and <code>[Designation / Job Title]</code>.
-      </p>
-      <button className="button button-small" type="button" disabled={savingCompany} onClick={addCompany}>
-        {savingCompany ? "Saving template…" : "Save company and template"}
-      </button>
+      {companyFormMode === "add" ? (
+        <>
+          <div className="company-add-grid">
+            <div className="field">
+              <label htmlFor="new-company-name">Company name</label>
+              <input
+                id="new-company-name"
+                value={newCompanyName}
+                onChange={(event) => setNewCompanyName(event.target.value)}
+                maxLength={180}
+                placeholder="Enter company name"
+                autoComplete="organization"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="new-company-template">Offer-letter template</label>
+              <input
+                id="new-company-template"
+                key={newCompanyTemplate?.name || "empty-template"}
+                type="file"
+                accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                onChange={(event) => setNewCompanyTemplate(event.target.files?.[0] || null)}
+                aria-describedby="company-template-hint"
+              />
+            </div>
+          </div>
+          <p className="company-template-hint" id="company-template-hint">
+            DOCX must contain a candidate-name placeholder and a job-role placeholder. It accepts tags such as <code>[CANDIDATE_NAME]</code> and <code>[ROLE]</code>.
+          </p>
+          <button className="button button-small" type="button" disabled={savingCompany} onClick={addCompany}>
+            {savingCompany ? "Saving template…" : "Save company and template"}
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="company-add-grid">
+            <div className="field">
+              <label htmlFor="update-company-template-company">Existing company</label>
+              <select
+                id="update-company-template-company"
+                value={templateCompanySlug || companySlug || companies[0]?.slug || ""}
+                onChange={(event) => setTemplateCompanySlug(event.target.value)}
+                required
+              >
+                {companies.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="replacement-company-template">Replacement Word template</label>
+              <input
+                id="replacement-company-template"
+                key={replacementTemplate?.name || "empty-replacement-template"}
+                type="file"
+                accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                onChange={(event) => setReplacementTemplate(event.target.files?.[0] || null)}
+              />
+            </div>
+          </div>
+          <p className="company-template-hint">The selected company keeps its name and job roles. Supported form fields are refreshed from the uploaded template and saved in MySQL.</p>
+          <button className="button button-small" type="button" disabled={savingCompany} onClick={replaceCompanyTemplate}>
+            {savingCompany ? "Updating format…" : "Replace existing format"}
+          </button>
+        </>
+      )}
     </div>
   );
 

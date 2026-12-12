@@ -14,7 +14,8 @@ import {
   getCompanyTemplateBuffer,
   getRoles,
   initializeDatabase,
-  saveRole
+  saveRole,
+  updateCompanyTemplate
 } from "./db.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -122,6 +123,19 @@ const candidateExcelUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 32, parts: 33 }
 });
+const configurableTemplateFields = [
+  "job_role",
+  "joining_date",
+  "package_range",
+  "probation_months",
+  "probation_salary_range",
+  "work_location",
+  "employment_type",
+  "package_in_words",
+  "department",
+  "reporting_to",
+  "notice_period"
+];
 
 app.get("/api/companies", async (_req, res, next) => {
   try {
@@ -180,6 +194,46 @@ app.post("/api/companies", rateLimit({ windowMs: 60 * 60 * 1000, maxRequests: 10
       throw error;
     }
   } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/companies/:slug/template", rateLimit({ windowMs: 60 * 60 * 1000, maxRequests: 10 }), companyTemplateUpload.single("companyTemplate"), async (req, res, next) => {
+  try {
+    const company = await getCompany(String(req.params.slug || "").trim());
+    if (!company) return res.status(404).json({ error: "The selected company was not found." });
+    if (!req.file) return res.status(400).json({ error: "Choose the replacement .docx template." });
+    if (!String(req.file.originalname || "").toLowerCase().endsWith(".docx")) {
+      return res.status(400).json({ error: "Only a Word .docx template can replace the existing format." });
+    }
+
+    let preparedTemplate;
+    try {
+      preparedTemplate = prepareOfferTemplate(req.file.buffer);
+    } catch {
+      return res.status(400).json({ error: "This file could not be read as a valid .docx template." });
+    }
+    const coverage = preparedTemplate.coverage;
+    if (!coverage.has("candidate_name") || !coverage.has("job_role")) {
+      return res.status(400).json({
+        error: "The template must include [CANDIDATE_NAME] and [ROLE] placeholders so each letter can be personalized."
+      });
+    }
+    const enabledFields = configurableTemplateFields.filter((field) => coverage.has(field));
+    const templateFile = path.basename(String(req.file.originalname || "offer-letter.docx").replace(/\\/g, "/"))
+      .replace(/[\u0000-\u001f]/g, "")
+      .slice(0, 255) || "offer-letter.docx";
+
+    const updatedCompany = await updateCompanyTemplate({
+      slug: company.slug,
+      templateFile,
+      templateBuffer: req.file.buffer,
+      enabledFields
+    });
+    const roles = await getRoles(company.slug);
+    return res.json({ company: { ...updatedCompany, roles } });
+  } catch (error) {
+    if (error.code === "COMPANY_NOT_FOUND") return res.status(404).json({ error: error.message });
     next(error);
   }
 });

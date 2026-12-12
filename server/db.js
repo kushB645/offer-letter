@@ -60,8 +60,7 @@ export async function initializeDatabase() {
     await pool.execute(
       "INSERT INTO company_profiles (slug, name, template_file, enabled_fields, active) " +
         "VALUES (?, ?, ?, ?, TRUE) " +
-        "ON DUPLICATE KEY UPDATE name = VALUES(name), template_file = VALUES(template_file), " +
-        "enabled_fields = VALUES(enabled_fields), active = TRUE",
+        "ON DUPLICATE KEY UPDATE name = VALUES(name), active = TRUE",
       [profile.slug, profile.name, profile.template, JSON.stringify(profile.enabledFields || [])]
     );
   }
@@ -134,6 +133,38 @@ export async function createCompanyWithTemplate({ slug, name, templateFile, temp
     );
     await connection.commit();
     return { slug, name, template: templateFile, enabledFields };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function updateCompanyTemplate({ slug, templateFile, templateBuffer, enabledFields }) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [profiles] = await connection.execute(
+      "SELECT slug, name FROM company_profiles WHERE slug = ? AND active = TRUE LIMIT 1 FOR UPDATE",
+      [slug]
+    );
+    if (!profiles.length) {
+      const error = new Error("Choose an existing company before replacing its template.");
+      error.code = "COMPANY_NOT_FOUND";
+      throw error;
+    }
+    await connection.execute(
+      "UPDATE company_profiles SET template_file = ?, enabled_fields = ? WHERE slug = ?",
+      [templateFile, JSON.stringify(enabledFields), slug]
+    );
+    await connection.execute(
+      "INSERT INTO company_templates (company_slug, file_name, template_data) VALUES (?, ?, ?) " +
+        "ON DUPLICATE KEY UPDATE file_name = VALUES(file_name), template_data = VALUES(template_data)",
+      [slug, templateFile, templateBuffer]
+    );
+    await connection.commit();
+    return { slug: profiles[0].slug, name: profiles[0].name, template: templateFile, enabledFields };
   } catch (error) {
     await connection.rollback();
     throw error;

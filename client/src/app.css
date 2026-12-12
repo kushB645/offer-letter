@@ -86,6 +86,10 @@ h1, h2, p { margin-top: 0; }
 .add-role-row { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
 .company-add-panel { margin-top: 14px; padding: 15px; border: 1px solid #dce7e2; border-radius: 4px; background: #f7faf8; }
 .company-add-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
+.company-mode-tabs { display: inline-flex; gap: 3px; margin: 0 0 14px; padding: 4px; border-radius: 4px; background: #eaf0ed; }
+.company-mode-tab { min-height: 30px; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; color: #607779; font-size: 11px; font-weight: 700; }
+.company-mode-tab.active { background: white; color: #174e58; box-shadow: 0 1px 3px #173b4018; }
+.company-mode-tab:disabled { opacity: .5; cursor: not-allowed; }
 .company-add-heading strong, .company-add-heading small { display: block; }
 .company-add-heading strong { color: #254850; font-size: 13px; }
 .company-add-heading small { margin-top: 4px; color: #849294; font-size: 11px; }
